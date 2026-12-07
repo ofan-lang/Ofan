@@ -19,6 +19,9 @@
 //!
 //! Rule 3.3 (well-formedness): an alias cannot name a projection of its own parameter
 //! (`alias Item<I> = I::Item`), and two aliases cannot name each other.
+//!
+//! Rule 2.6: a top-level `main` takes no parameters and returns `void` or
+//! `Checked<void, E>`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -124,7 +127,10 @@ impl Resolver {
                         }
                     }
                 }
-                ItemKind::Fn(f) => self.fn_generics(f),
+                ItemKind::Fn(f) => {
+                    self.fn_generics(f);
+                    self.main_signature(f);
+                }
                 ItemKind::TypeAlias(a) => self.alias_generics(a),
                 _ => {}
             }
@@ -193,6 +199,32 @@ impl Resolver {
                         name.name
                     )),
             );
+        }
+    }
+
+    /// A top-level `main` takes no parameters and returns `void` or `Checked<void, E>` (2.6).
+    fn main_signature(&mut self, f: &FnDecl) {
+        if f.name.name != "main" {
+            return;
+        }
+        if let Some(p) = f.params.first() {
+            let span = match p {
+                Param::Receiver(_, span) => *span,
+                Param::Typed { pat, .. } => pat.span,
+            };
+            self.diags.push(
+                Diagnostic::error(span, "`main` takes no parameters")
+                    .with_help("read the arguments with `std::env::args`"),
+            );
+        }
+        if let Some(ret) = &f.ret
+            && !is_void(ret)
+            && !is_checked_void(ret)
+        {
+            self.diags.push(Diagnostic::error(
+                ret.span,
+                "`main` returns `void` or `Checked<void, E>`",
+            ));
         }
     }
 
@@ -853,6 +885,24 @@ fn type_name(ty: &Type) -> Option<String> {
     }
 }
 
+/// Whether a type is `void`.
+fn is_void(ty: &Type) -> bool {
+    matches!(ty.kind, TypeKind::Void)
+}
+
+/// Whether a type is `Checked<void, E>`: a path `Checked` whose first argument is `void`.
+fn is_checked_void(ty: &Type) -> bool {
+    if let TypeKind::Path(p) = &ty.kind
+        && let [seg] = p.segments.as_slice()
+        && seg.name.name == "Checked"
+        && let Some(args) = &seg.args
+        && let Some(GenericArg::Type(first)) = args.first()
+    {
+        return is_void(first);
+    }
+    false
+}
+
 /// The target of an assignment, when it is one plain name.
 fn assign_target(expr: &Expr) -> Option<&Ident> {
     match &expr.kind {
@@ -1191,6 +1241,31 @@ mod tests {
             errors("fn main() {\n    let i = 1;\n    { let i = 0; print(i); }\n    print(i);\n}\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn main_with_a_parameter_is_an_error() {
+        let e = errors("fn main(args: Vec<String>) { print(\"hi\"); }\n");
+        assert_eq!(e, ["`main` takes no parameters"]);
+    }
+
+    #[test]
+    fn main_with_a_non_void_return_is_an_error() {
+        let e = errors("fn main() -> i32 { 0 }\n");
+        assert_eq!(e, ["`main` returns `void` or `Checked<void, E>`"]);
+    }
+
+    #[test]
+    fn main_returning_void_or_checked_void_is_fine() {
+        // `-> void` is itself a parse error, so the allowed forms are an absent return
+        // type and `Checked<void, E>`.
+        assert!(errors("fn main() {}\n").is_empty());
+        assert!(errors("fn main() -> Checked<void, AnyError> {}\n").is_empty());
+    }
+
+    #[test]
+    fn a_non_main_function_may_take_parameters_and_return() {
+        assert!(errors("fn f(x: i32) -> i32 { x }\n").is_empty());
     }
 
     #[test]
