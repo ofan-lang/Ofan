@@ -900,7 +900,7 @@ fn main() {
 ```
 
 ```ofan
-# error: no one-element tuples
+# error: there are no one-element tuples
 #   help: use the plain value, or a struct
 fn main() {
     let w = (5,);
