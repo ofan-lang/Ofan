@@ -608,7 +608,7 @@ fn main() {
 ```
 
 ```ofan
-# error: `&self` is not a receiver
+# error: a receiver is written `self`, not `&self`
 #   help: `self`
 struct Counter { n: i32 }
 impl Counter {

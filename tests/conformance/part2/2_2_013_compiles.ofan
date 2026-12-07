@@ -6,7 +6,7 @@ mod util {
 }
 
 mod fake {
-    fn parse(s: &str) -> i32 { s.len() as i32 + 1 }   # hides the outer `parse` inside `fake`
+    fn parse(s: &str) -> i32 { (s.len() as i32) + 1 } # hides the outer `parse` inside `fake`
     fn seven() -> i32 { parse("seven") }         # the inner one
 }
 
