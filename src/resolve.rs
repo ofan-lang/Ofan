@@ -28,6 +28,9 @@
 //!
 //! Rule 3.9: a derive names its target type with the type's own parameters, not concrete
 //! arguments (`derive Equal on Pair<T>;`, not `Pair<i32>`).
+//!
+//! Rule 2.4: a `pub` alias cannot reach a less-visible type through its chain, which it
+//! would leak to other packages.
 
 use std::collections::{HashMap, HashSet};
 
@@ -103,6 +106,7 @@ impl Resolver {
     /// Checks the names a declaration binds: no field or method is declared twice (3.4, 3.7).
     fn declarations(&mut self, file: &File) {
         self.aliases(file);
+        self.visibility_leaks(file);
         // The generic parameters each struct or enum of the file declares, for derives.
         let mut type_params: HashMap<String, Vec<String>> = HashMap::new();
         for item in &file.items {
@@ -268,6 +272,94 @@ impl Resolver {
                 )
                 .with_help(format!("`Box<{name}>`")),
             );
+        }
+    }
+
+    /// A `pub` alias cannot reach a less-visible type, which it would leak (2.4).
+    fn visibility_leaks(&mut self, file: &File) {
+        enum Kind<'a> {
+            Alias(&'a Type),
+            TypeDecl(Movability),
+        }
+        struct Info<'a> {
+            vis: Visibility,
+            kind: Kind<'a>,
+        }
+        let mut info: HashMap<&str, Info> = HashMap::new();
+        for item in &file.items {
+            let (name, kind) = match &item.kind {
+                ItemKind::TypeAlias(a) => (&a.name.name, Kind::Alias(&a.ty)),
+                ItemKind::Struct(s) => (&s.name.name, Kind::TypeDecl(s.movability)),
+                ItemKind::Enum(e) => (&e.name.name, Kind::TypeDecl(e.movability)),
+                _ => continue,
+            };
+            info.insert(
+                name,
+                Info {
+                    vis: item.vis,
+                    kind,
+                },
+            );
+        }
+
+        for item in &file.items {
+            let ItemKind::TypeAlias(a) = &item.kind else {
+                continue;
+            };
+            if item.vis != Visibility::Pub {
+                continue;
+            }
+            // Follow the alias to the type it names, through any aliases on the way.
+            let mut chain: Vec<&str> = Vec::new();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut cur: &Type = &a.ty;
+            while let Some(name) = type_head(cur) {
+                if !seen.insert(name) {
+                    break; // A cycle, already reported by `aliases`.
+                }
+                match info.get(name) {
+                    Some(Info {
+                        kind: Kind::Alias(rhs),
+                        ..
+                    }) => {
+                        chain.push(name);
+                        cur = rhs;
+                    }
+                    Some(Info {
+                        vis,
+                        kind: Kind::TypeDecl(mv),
+                    }) => {
+                        if *vis != Visibility::Pub {
+                            let through = if chain.is_empty() {
+                                String::new()
+                            } else {
+                                let names = chain
+                                    .iter()
+                                    .map(|s| format!("`{s}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                format!(" (through {names})")
+                            };
+                            let kw = match mv {
+                                Movability::Copy => "copy",
+                                _ => "move",
+                            };
+                            self.diags.push(
+                                Diagnostic::error(
+                                    a.name.span,
+                                    format!(
+                                        "`{}` is pub, but `{name}`{through} is visible only in this package",
+                                        a.name.name
+                                    ),
+                                )
+                                .with_help(format!("mark `{name}` pub: `pub {kw} struct {name}` (or `copy`)")),
+                            );
+                        }
+                        break;
+                    }
+                    None => break, // A built-in or a type from another file.
+                }
+            }
         }
     }
 
@@ -988,6 +1080,17 @@ fn contains_self(ty: &Type, name: &str) -> bool {
     }
 }
 
+/// The name of a single-segment path type, used to follow an alias to the type it names.
+fn type_head(ty: &Type) -> Option<&str> {
+    match &ty.kind {
+        TypeKind::Path(p) => match p.segments.as_slice() {
+            [seg] => Some(&seg.name.name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// A path written as its segment names joined by `::`.
 fn path_string(p: &Path) -> String {
     p.segments
@@ -1420,6 +1523,27 @@ mod tests {
     #[test]
     fn a_derive_on_a_non_generic_type_is_fine() {
         assert!(errors("struct Point { x: i32, y: i32 }\nderive Equal on Point;\n").is_empty());
+    }
+
+    #[test]
+    fn a_pub_alias_that_leaks_a_less_visible_type_is_an_error() {
+        let e = errors(
+            "move struct Secret { v: u32 }\nalias Hidden = Secret;\npub alias Leak = Hidden;\n",
+        );
+        assert_eq!(
+            e,
+            ["`Leak` is pub, but `Secret` (through `Hidden`) is visible only in this package"]
+        );
+    }
+
+    #[test]
+    fn a_pub_alias_of_a_pub_type_is_fine() {
+        assert!(errors("pub move struct Ok { v: u32 }\npub alias A = Ok;\n").is_empty());
+    }
+
+    #[test]
+    fn a_package_alias_of_a_package_type_is_fine() {
+        assert!(errors("move struct Secret { v: u32 }\nalias Hidden = Secret;\n").is_empty());
     }
 
     #[test]
