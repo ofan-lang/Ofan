@@ -8,11 +8,17 @@
 //! `cargo test` checks that the suite is well formed and prints how many cases the
 //! front end already passes. Set `OFAN_CONFORMANCE_STRICT=1` to fail on any case
 //! that does not pass.
+//!
+//! Two rules hold for the parts that exist today, and `cargo test` fails when either
+//! breaks:
+//!
+//! - every valid case (`# compiles` or `# panics`) parses;
+//! - a case that the parser rejects is rejected with the error the reference gives.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ofan::{CheckOutcome, check};
+use ofan::{CheckOutcome, check, parse};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Expected {
@@ -116,4 +122,69 @@ fn header_forms() {
         })
     );
     assert_eq!(parse_header("fn main() {}"), None);
+}
+
+fn non_fragment_cases() -> Vec<(PathBuf, String, Expected)> {
+    cases()
+        .into_iter()
+        .filter(|f| {
+            !f.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("_fragment")
+        })
+        .map(|f| {
+            let text = fs::read_to_string(&f).unwrap();
+            let expected = parse_header(&text).expect("a well-formed header");
+            (f, text, expected)
+        })
+        .collect()
+}
+
+fn case_name(f: &Path) -> String {
+    let part = f.parent().unwrap().file_name().unwrap().to_string_lossy();
+    format!("{part}/{}", f.file_name().unwrap().to_string_lossy())
+}
+
+#[test]
+fn valid_cases_parse() {
+    let mut failures = Vec::new();
+    let mut valid = 0;
+    for (f, text, expected) in non_fragment_cases() {
+        if matches!(expected, Expected::Error { .. }) {
+            continue;
+        }
+        valid += 1;
+        if let Err(d) = parse(&text) {
+            failures.push(format!("{}: {}", case_name(&f), d.message));
+        }
+    }
+    println!(
+        "parse: {}/{valid} valid cases parse",
+        valid - failures.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "valid cases that do not parse: {failures:#?}"
+    );
+}
+
+#[test]
+fn parse_errors_match_the_reference() {
+    let mut wrong = Vec::new();
+    for (f, text, expected) in non_fragment_cases() {
+        let Err(d) = parse(&text) else { continue };
+        let name = case_name(&f);
+        match &expected {
+            Expected::Error { message, .. } if *message == d.message => {}
+            Expected::Error { message, .. } => {
+                wrong.push(format!("{name}: expected `{message}`, got `{}`", d.message))
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "cases rejected with another error: {wrong:#?}"
+    );
 }

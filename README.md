@@ -27,7 +27,7 @@ fn main() {
 Ofan is in design and early implementation. The language is specified in [*The Ofan Reference*](docs/reference/) (draft, Parts 1-7). The compiler front end is being built against it:
 
 - [x] Conformance suite: every example of the reference, with its expected result, in `tests/conformance/`
-- [ ] Lexer and parser
+- [x] Lexer and parser: every valid example parses, and every syntax error gives the error of the reference
 - [ ] Names and types
 - [ ] Region inference and borrow checking
 - [ ] Code generation
