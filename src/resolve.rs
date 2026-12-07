@@ -13,6 +13,9 @@
 //! region, type or const parameter the signature never mentions is reported. A parameter
 //! counts as used when it appears in a parameter type, the return type, a bound, a
 //! requirement, a default, a reference's region or an array length.
+//!
+//! Rule 3.4: an exported (`pub`) struct or enum states whether it is copied; one that
+//! leaves its movability inferred is reported.
 
 use std::collections::{HashMap, HashSet};
 
@@ -53,13 +56,17 @@ impl Resolver {
         let mut methods: HashMap<String, HashSet<String>> = HashMap::new();
         for item in &file.items {
             match &item.kind {
-                ItemKind::Struct(s) => self.fields(&s.name.name, &s.fields),
+                ItemKind::Struct(s) => {
+                    self.fields(&s.name.name, &s.fields);
+                    self.exported_movability(item.vis, s.movability, "struct", &s.name);
+                }
                 ItemKind::Enum(e) => {
                     for v in &e.variants {
                         if let VariantData::Struct(fields) = &v.data {
                             self.fields(&v.name.name, fields);
                         }
                     }
+                    self.exported_movability(item.vis, e.movability, "enum", &e.name);
                 }
                 ItemKind::Impl(i) if i.trait_.is_none() => {
                     let Some(ty) = type_name(&i.ty) else { continue };
@@ -79,6 +86,19 @@ impl Resolver {
                 ItemKind::TypeAlias(a) => self.alias_generics(a),
                 _ => {}
             }
+        }
+    }
+
+    /// An exported struct or enum states whether it is copied (3.4).
+    fn exported_movability(&mut self, vis: Visibility, m: Movability, kw: &str, name: &Ident) {
+        if vis == Visibility::Pub && m == Movability::Inferred {
+            self.diags.push(
+                Diagnostic::error(name.span, "an exported type states whether it is copied")
+                    .with_help(format!(
+                        "`pub copy {kw} {0}` or `pub move {kw} {0}`",
+                        name.name
+                    )),
+            );
         }
     }
 
@@ -727,5 +747,22 @@ mod tests {
     #[test]
     fn an_alias_parameter_used_in_its_type_is_fine() {
         assert!(errors("alias Pair<T> = (T, T);\n").is_empty());
+    }
+
+    #[test]
+    fn an_exported_type_without_copy_or_move_is_reported() {
+        let e = errors("pub struct Span { a: u32, b: u32 }\n");
+        assert_eq!(e, ["an exported type states whether it is copied"]);
+    }
+
+    #[test]
+    fn an_exported_type_that_states_copy_is_fine() {
+        assert!(errors("pub copy struct Span { a: u32, b: u32 }\n").is_empty());
+        assert!(errors("pub move enum E { A, B }\n").is_empty());
+    }
+
+    #[test]
+    fn a_package_type_may_leave_movability_inferred() {
+        assert!(errors("struct Span { a: u32, b: u32 }\n").is_empty());
     }
 }
