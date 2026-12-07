@@ -4,14 +4,16 @@
 //! Its first goal is `ofan check`: accept exactly the programs the reference accepts and
 //! reject the others with the error the reference gives.
 //!
-//! Today it reads a file (Part 1) and parses it (Parts 2 to 5). A file with a lexical or
-//! syntax error is rejected. A file that parses is reported as unsupported, because name
-//! resolution, types and ownership are not checked yet.
+//! Today it reads a file (Part 1), parses it (Parts 2 to 5) and resolves names (Parts 2.2
+//! to 2.7). A file with a lexical, syntax or name error is rejected. A file that parses
+//! and resolves is reported as unsupported, because types and ownership are not checked
+//! yet.
 
 pub mod ast;
 pub mod diag;
 pub mod lexer;
 pub mod parser;
+pub mod resolve;
 pub mod token;
 
 pub use diag::{Diagnostic, Severity, Span};
@@ -58,6 +60,13 @@ pub fn normalized_text(source: &str) -> String {
 pub fn check(source: &str) -> CheckOutcome {
     match parse(source) {
         Err(d) => CheckOutcome::Rejected(vec![d]),
-        Ok(_) => CheckOutcome::Unsupported("names, types and ownership are not checked yet"),
+        Ok(parsed) => {
+            let errors = resolve::resolve(&parsed.file);
+            if errors.is_empty() {
+                CheckOutcome::Unsupported("types and ownership are not checked yet")
+            } else {
+                CheckOutcome::Rejected(errors)
+            }
+        }
     }
 }
