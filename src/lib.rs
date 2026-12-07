@@ -4,10 +4,10 @@
 //! Its first goal is `ofan check`: accept exactly the programs the reference accepts and
 //! reject the others with the error the reference gives.
 //!
-//! Today it reads a file (Part 1), parses it (Parts 2 to 5) and resolves names (Parts 2.2
-//! to 2.7). A file with a lexical, syntax or name error is rejected. A file that parses
-//! and resolves is reported as unsupported, because types and ownership are not checked
-//! yet.
+//! Today it reads a file (Part 1), parses it (Parts 2 to 5), resolves names (Parts 2.2 to
+//! 3.9) and type-checks part of it (starting at 2.1). A file with a lexical, syntax, name
+//! or type error is rejected. A file that passes these stages is reported as unsupported,
+//! because ownership and regions are not checked yet and inference is only partial.
 
 pub mod ast;
 pub mod diag;
@@ -15,6 +15,7 @@ pub mod lexer;
 pub mod parser;
 pub mod resolve;
 pub mod token;
+pub mod typeck;
 
 pub use diag::{Diagnostic, Severity, Span};
 
@@ -62,8 +63,12 @@ pub fn check(source: &str) -> CheckOutcome {
         Err(d) => CheckOutcome::Rejected(vec![d]),
         Ok(parsed) => {
             let errors = resolve::resolve(&parsed.file);
+            if !errors.is_empty() {
+                return CheckOutcome::Rejected(errors);
+            }
+            let errors = typeck::check_types(&parsed.file);
             if errors.is_empty() {
-                CheckOutcome::Unsupported("types and ownership are not checked yet")
+                CheckOutcome::Unsupported("ownership and regions are not checked yet")
             } else {
                 CheckOutcome::Rejected(errors)
             }
