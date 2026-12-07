@@ -8,6 +8,11 @@
 //! Rules 3.4 and 3.7: a declaration binds a name only once in one namespace. A field
 //! declared twice in a struct or variant, or a method defined twice on one type across
 //! its inherent `impl` blocks, is a duplicate.
+//!
+//! Rules 3.3 and 3.6: a generic parameter of a type alias or a free function is used. A
+//! region, type or const parameter the signature never mentions is reported. A parameter
+//! counts as used when it appears in a parameter type, the return type, a bound, a
+//! requirement, a default, a reference's region or an array length.
 
 use std::collections::{HashMap, HashSet};
 
@@ -70,7 +75,49 @@ impl Resolver {
                         }
                     }
                 }
+                ItemKind::Fn(f) => self.fn_generics(f),
+                ItemKind::TypeAlias(a) => self.alias_generics(a),
                 _ => {}
+            }
+        }
+    }
+
+    /// Every generic parameter of a free function is used in its signature (3.6).
+    fn fn_generics(&mut self, f: &FnDecl) {
+        let mut used = HashSet::new();
+        for p in &f.params {
+            if let Param::Typed { ty, .. } = p {
+                collect_type_names(ty, &mut used);
+            }
+        }
+        if let Some(ret) = &f.ret {
+            collect_type_names(ret, &mut used);
+        }
+        collect_generic_names(&f.generics, &mut used);
+        for (name, span) in declared_params(&f.generics) {
+            if !used.contains(&name) {
+                self.diags.push(
+                    Diagnostic::error(
+                        span,
+                        format!("the parameter `{name}` of `{}` is never used", f.name.name),
+                    )
+                    .with_help("use `T` in the signature, or remove it from the list"),
+                );
+            }
+        }
+    }
+
+    /// Every generic parameter of a type alias is used in its type (3.3).
+    fn alias_generics(&mut self, a: &TypeAlias) {
+        let mut used = HashSet::new();
+        collect_type_names(&a.ty, &mut used);
+        collect_generic_names(&a.generics, &mut used);
+        for (name, span) in declared_params(&a.generics) {
+            if !used.contains(&name) {
+                self.diags.push(Diagnostic::error(
+                    span,
+                    format!("the parameter `{name}` of the alias is not used in its type"),
+                ));
             }
         }
     }
@@ -351,6 +398,185 @@ impl Resolver {
     }
 }
 
+/// The names a generics list declares, each with the span to blame if it is unused.
+fn declared_params(entries: &[GenericEntry]) -> Vec<(String, crate::diag::Span)> {
+    let mut out = Vec::new();
+    for e in entries {
+        match e {
+            GenericEntry::Param { name, .. } => out.push((name.name.clone(), name.span)),
+            GenericEntry::Group { names, .. } => {
+                for n in names {
+                    out.push((n.name.clone(), n.span));
+                }
+            }
+            GenericEntry::Requirement { .. } => {}
+        }
+    }
+    out
+}
+
+/// Collects every type name a generics list mentions in its bounds, defaults and
+/// requirements, so a parameter used only to bound another counts as used.
+fn collect_generic_names(entries: &[GenericEntry], out: &mut HashSet<String>) {
+    for e in entries {
+        match e {
+            GenericEntry::Param {
+                bounds, default, ..
+            } => {
+                for b in bounds {
+                    collect_bound_names(b, out);
+                }
+                if let Some(ty) = default {
+                    collect_type_names(ty, out);
+                }
+            }
+            GenericEntry::Group { bounds, .. } => {
+                for b in bounds {
+                    collect_bound_names(b, out);
+                }
+            }
+            GenericEntry::Requirement { ty, bounds } => {
+                collect_type_names(ty, out);
+                for b in bounds {
+                    collect_bound_names(b, out);
+                }
+            }
+        }
+    }
+}
+
+/// Collects every name a type mentions, including the arguments of its paths.
+fn collect_type_names(ty: &Type, out: &mut HashSet<String>) {
+    match &ty.kind {
+        TypeKind::Path(p) => {
+            for seg in &p.segments {
+                out.insert(seg.name.name.clone());
+                if let Some(args) = &seg.args {
+                    for a in args {
+                        match a {
+                            GenericArg::Type(t) => collect_type_names(t, out),
+                            GenericArg::Const(e) => collect_expr_names(e, out),
+                            GenericArg::Rest(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        TypeKind::Ref { region, ty, .. } => {
+            if let Some(r) = region {
+                out.insert(r.name.clone());
+            }
+            collect_type_names(ty, out);
+        }
+        TypeKind::RawPtr { ty, .. } | TypeKind::Slice(ty) => collect_type_names(ty, out),
+        TypeKind::Array { len, elem } => {
+            collect_expr_names(len, out);
+            collect_type_names(elem, out);
+        }
+        TypeKind::Dyn { region, bounds } => {
+            if let Some(r) = region {
+                out.insert(r.name.clone());
+            }
+            for b in bounds {
+                collect_bound_names(b, out);
+            }
+        }
+        TypeKind::Tuple(ts) => {
+            for t in ts {
+                collect_type_names(t, out);
+            }
+        }
+        TypeKind::Fn { params, ret } => {
+            for t in params {
+                collect_type_names(t, out);
+            }
+            if let Some(ret) = ret {
+                collect_type_names(ret, out);
+            }
+        }
+        TypeKind::Opaque(bounds) => {
+            for b in bounds {
+                collect_bound_names(b, out);
+            }
+        }
+        TypeKind::Void | TypeKind::Infer => {}
+    }
+}
+
+/// Collects the names a (const) expression mentions, enough for an array length or a
+/// const generic argument.
+fn collect_expr_names(expr: &Expr, out: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::Path(p) => {
+            for seg in &p.segments {
+                out.insert(seg.name.name.clone());
+            }
+        }
+        ExprKind::Paren(e) | ExprKind::Unary(_, e) | ExprKind::Cast(e, _) => {
+            collect_expr_names(e, out)
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            collect_expr_names(a, out);
+            collect_expr_names(b, out);
+        }
+        ExprKind::Call(callee, args) => {
+            collect_expr_names(callee, out);
+            for a in args {
+                collect_expr_names(a, out);
+            }
+        }
+        ExprKind::Tuple(es) | ExprKind::Array(es) => {
+            for e in es {
+                collect_expr_names(e, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collects every type name a bound mentions, through its path and its bindings.
+fn collect_bound_names(bound: &Bound, out: &mut HashSet<String>) {
+    match bound {
+        Bound::Trait { path, bindings } => {
+            for seg in &path.segments {
+                out.insert(seg.name.name.clone());
+                if let Some(args) = &seg.args {
+                    for a in args {
+                        if let GenericArg::Type(t) = a {
+                            collect_type_names(t, out);
+                        }
+                    }
+                }
+            }
+            for b in bindings {
+                match b {
+                    Binding::Eq(_, ty) => collect_type_names(ty, out),
+                    Binding::Needs(_, bounds) => {
+                        for bb in bounds {
+                            collect_bound_names(bb, out);
+                        }
+                    }
+                }
+            }
+        }
+        Bound::Group { bounds, bindings } => {
+            for b in bounds {
+                collect_bound_names(b, out);
+            }
+            for b in bindings {
+                match b {
+                    Binding::Eq(_, ty) => collect_type_names(ty, out),
+                    Binding::Needs(_, bounds) => {
+                        for bb in bounds {
+                            collect_bound_names(bb, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The written name of the type an `impl` is for, used to group its methods. A path type
 /// gives its segments (`geo::Point`); other type forms have no inherent methods here.
 fn type_name(ty: &Type) -> Option<String> {
@@ -461,5 +687,45 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn an_unused_fn_parameter_is_reported() {
+        let e = errors("fn unused<T>() {}\n");
+        assert_eq!(e, ["the parameter `T` of `unused` is never used"]);
+    }
+
+    #[test]
+    fn a_fn_parameter_used_in_the_signature_is_fine() {
+        assert!(errors("fn id<T>(x: T) -> T { x }\n").is_empty());
+    }
+
+    #[test]
+    fn a_region_parameter_used_on_a_reference_is_fine() {
+        assert!(errors("fn longer<r1>(a: &r1 str, b: &r1 str) -> &r1 str { a }\n").is_empty());
+    }
+
+    #[test]
+    fn a_const_parameter_used_in_an_array_length_is_fine() {
+        assert!(errors("fn sum<N>(a: [N of i32]) -> i32 { 0 }\n").is_empty());
+    }
+
+    #[test]
+    fn a_parameter_that_only_bounds_another_is_fine() {
+        assert!(errors("fn f<T, U needs From<T>>(u: U) -> U { u }\n").is_empty());
+    }
+
+    #[test]
+    fn an_unused_alias_parameter_is_reported() {
+        let e = errors("alias Wrap<T> = i32;\n");
+        assert_eq!(
+            e,
+            ["the parameter `T` of the alias is not used in its type"]
+        );
+    }
+
+    #[test]
+    fn an_alias_parameter_used_in_its_type_is_fine() {
+        assert!(errors("alias Pair<T> = (T, T);\n").is_empty());
     }
 }
