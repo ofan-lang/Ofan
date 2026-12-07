@@ -16,6 +16,9 @@
 //!
 //! Rule 3.4: an exported (`pub`) struct or enum states whether it is copied; one that
 //! leaves its movability inferred is reported.
+//!
+//! Rule 3.3 (well-formedness): an alias cannot name a projection of its own parameter
+//! (`alias Item<I> = I::Item`), and two aliases cannot name each other.
 
 use std::collections::{HashMap, HashSet};
 
@@ -52,6 +55,7 @@ struct Resolver {
 impl Resolver {
     /// Checks the names a declaration binds: no field or method is declared twice (3.4, 3.7).
     fn declarations(&mut self, file: &File) {
+        self.aliases(file);
         // Methods of a type, gathered across its inherent `impl` blocks.
         let mut methods: HashMap<String, HashSet<String>> = HashMap::new();
         for item in &file.items {
@@ -85,6 +89,58 @@ impl Resolver {
                 ItemKind::Fn(f) => self.fn_generics(f),
                 ItemKind::TypeAlias(a) => self.alias_generics(a),
                 _ => {}
+            }
+        }
+    }
+
+    /// Well-formedness of type aliases (3.3): an alias cannot name a projection of its own
+    /// parameter, and two aliases cannot name each other.
+    fn aliases(&mut self, file: &File) {
+        // Every alias and the bare name its type refers to, if any.
+        let mut names_to: HashMap<String, String> = HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for item in &file.items {
+            if let ItemKind::TypeAlias(a) = &item.kind {
+                order.push(a.name.name.clone());
+                // Projection of a parameter: `alias Item<I> = I::Item`.
+                if let TypeKind::Path(p) = &a.ty.kind
+                    && p.segments.len() >= 2
+                    && a.generics
+                        .iter()
+                        .any(|g| is_param(g, &p.segments[0].name.name))
+                {
+                    self.diags.push(
+                        Diagnostic::error(
+                            a.ty.span,
+                            "an alias cannot name an associated type of its parameter",
+                        )
+                        .with_help("write the projection `I::Item` where it is used"),
+                    );
+                }
+                if let TypeKind::Path(p) = &a.ty.kind
+                    && let [seg] = p.segments.as_slice()
+                    && seg.args.is_none()
+                {
+                    names_to.insert(a.name.name.clone(), seg.name.name.clone());
+                }
+            }
+        }
+        // Two aliases that name each other, reported once in definition order.
+        let mut reported: HashSet<String> = HashSet::new();
+        for a in &order {
+            let Some(b) = names_to.get(a) else { continue };
+            if names_to.get(b).map(|back| back == a) == Some(true)
+                && a != b
+                && !reported.contains(a)
+            {
+                reported.insert(a.clone());
+                reported.insert(b.clone());
+                if let Some(item) = alias_item(file, a) {
+                    self.diags.push(Diagnostic::error(
+                        item.span,
+                        format!("aliases `{a}` and `{b}` name each other"),
+                    ));
+                }
             }
         }
     }
@@ -416,6 +472,22 @@ impl Resolver {
             _ => {}
         }
     }
+}
+
+/// Whether a generics entry declares a parameter of the given name.
+fn is_param(entry: &GenericEntry, name: &str) -> bool {
+    match entry {
+        GenericEntry::Param { name: n, .. } => n.name == name,
+        GenericEntry::Group { names, .. } => names.iter().any(|n| n.name == name),
+        GenericEntry::Requirement { .. } => false,
+    }
+}
+
+/// The item of the alias with the given name, for its span.
+fn alias_item<'a>(file: &'a File, name: &str) -> Option<&'a Item> {
+    file.items
+        .iter()
+        .find(|i| matches!(&i.kind, ItemKind::TypeAlias(a) if a.name.name == name))
 }
 
 /// The names a generics list declares, each with the span to blame if it is unused.
@@ -764,5 +836,31 @@ mod tests {
     #[test]
     fn a_package_type_may_leave_movability_inferred() {
         assert!(errors("struct Span { a: u32, b: u32 }\n").is_empty());
+    }
+
+    #[test]
+    fn an_alias_of_its_own_parameter_projection_is_reported() {
+        let e = errors("alias Item<I> = I::Item;\n");
+        assert_eq!(
+            e,
+            ["an alias cannot name an associated type of its parameter"]
+        );
+    }
+
+    #[test]
+    fn an_alias_through_a_module_path_is_fine() {
+        // The head is not a parameter, so this is an ordinary path, not a projection.
+        assert!(errors("alias Bytes = std::Vec;\n").is_empty());
+    }
+
+    #[test]
+    fn two_aliases_that_name_each_other_are_reported() {
+        let e = errors("alias A = B;\nalias B = A;\n");
+        assert_eq!(e, ["aliases `A` and `B` name each other"]);
+    }
+
+    #[test]
+    fn an_alias_of_a_real_type_is_fine() {
+        assert!(errors("struct T {}\nalias A = T;\n").is_empty());
     }
 }
