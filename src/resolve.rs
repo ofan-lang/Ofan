@@ -34,6 +34,9 @@
 //!
 //! Rule 2.3 (local vs module): a local may not take the name a scope uses as the start of
 //! a path (`json::parse`), because that name is a module or dependency.
+//!
+//! Rule 3.5: `as` does not convert into an enum; a cast whose target names a declared enum
+//! is an error.
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,6 +50,7 @@ pub fn resolve(file: &File) -> Vec<Diagnostic> {
         diags: Vec::new(),
         items: HashSet::new(),
         module_heads: HashSet::new(),
+        enums: HashSet::new(),
     };
     r.declarations(file);
     for item in &file.items {
@@ -111,6 +115,8 @@ struct Resolver {
     /// In the current function body, the names used as the head of a `::` path that are not
     /// in-file items, so each is a module or dependency (2.3).
     module_heads: HashSet<String>,
+    /// The enums declared in the file: a cast into one of these is an error (3.5).
+    enums: HashSet<String>,
 }
 
 impl Resolver {
@@ -119,6 +125,9 @@ impl Resolver {
         for item in &file.items {
             if let Some(name) = item_name(item) {
                 self.items.insert(name.to_string());
+            }
+            if let ItemKind::Enum(e) = &item.kind {
+                self.enums.insert(e.name.name.clone());
             }
         }
         self.aliases(file);
@@ -627,9 +636,24 @@ impl Resolver {
                     }
                 }
             }
+            ExprKind::Cast(e, ty) => {
+                self.expr(e);
+                if let Some(head) = type_head(ty)
+                    && self.enums.contains(head)
+                {
+                    self.diags.push(
+                        Diagnostic::error(
+                            ty.span,
+                            "an integer never converts to an enum with `as`, because most integers name no variant",
+                        )
+                        .with_help(format!(
+                            "`derive TryFrom on {head};` and `{head}::try_from(x)`"
+                        )),
+                    );
+                }
+            }
             ExprKind::Paren(e)
             | ExprKind::Unary(_, e)
-            | ExprKind::Cast(e, _)
             | ExprKind::Field(e, _)
             | ExprKind::TupleField(e, _, _)
             | ExprKind::Try(e) => self.expr(e),
@@ -1775,6 +1799,22 @@ mod tests {
             errors("enum Color { Red, Blue }\nfn f() {\n    let color = Color::Red;\n    use_it(color);\n}\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_cast_into_an_enum_is_an_error() {
+        let e = errors("enum Op { Load, Store }\nfn f(x: i32) -> Op { x as Op }\n");
+        assert_eq!(
+            e,
+            [
+                "an integer never converts to an enum with `as`, because most integers name no variant"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cast_from_an_enum_to_an_integer_is_fine() {
+        assert!(errors("enum Op { Load, Store }\nfn f(o: Op) -> i32 { o as i32 }\n").is_empty());
     }
 
     #[test]

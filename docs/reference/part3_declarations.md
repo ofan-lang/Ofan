@@ -551,7 +551,7 @@ fn code(op: Op) -> i32 {
 ```
 
 ```ofan
-# error: `as` does not convert an integer to an enum
+# error: an integer never converts to an enum with `as`, because most integers name no variant
 #   help: `derive TryFrom on Op;` and `Op::try_from(x)`
 enum Op { Load, Store }
 
