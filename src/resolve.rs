@@ -22,6 +22,9 @@
 //!
 //! Rule 2.6: a top-level `main` takes no parameters and returns `void` or
 //! `Checked<void, E>`.
+//!
+//! Rule 3.4 (self-containment): a struct cannot hold itself inline; the self must sit
+//! behind an indirection such as `Box`, a reference or a raw pointer.
 
 use std::collections::{HashMap, HashSet};
 
@@ -104,6 +107,7 @@ impl Resolver {
                 ItemKind::Struct(s) => {
                     self.fields(&s.name.name, &s.fields);
                     self.exported_movability(item.vis, s.movability, "struct", &s.name);
+                    self.self_containment(s);
                 }
                 ItemKind::Enum(e) => {
                     for v in &e.variants {
@@ -186,6 +190,20 @@ impl Resolver {
                     ));
                 }
             }
+        }
+    }
+
+    /// A struct cannot hold itself inline, without indirection (3.4).
+    fn self_containment(&mut self, s: &StructDecl) {
+        let name = &s.name.name;
+        if s.fields.iter().any(|f| contains_self(&f.ty, name)) {
+            self.diags.push(
+                Diagnostic::error(
+                    s.name.span,
+                    format!("struct `{name}` contains itself without indirection"),
+                )
+                .with_help(format!("`Box<{name}>`")),
+            );
         }
     }
 
@@ -885,6 +903,27 @@ fn type_name(ty: &Type) -> Option<String> {
     }
 }
 
+/// Whether a type reaches the struct `name` inline, without crossing an indirection. The
+/// search propagates through a direct path, a tuple, an array and `Option<...>`; a `Box`,
+/// a reference, a raw pointer or any other container is indirection and stops it.
+fn contains_self(ty: &Type, name: &str) -> bool {
+    match &ty.kind {
+        TypeKind::Path(p) => match p.segments.as_slice() {
+            [seg] if seg.name.name == name && seg.args.is_none() => true,
+            [seg] if seg.name.name == "Option" => seg.args.as_ref().is_some_and(|args| {
+                args.iter().any(|a| match a {
+                    GenericArg::Type(t) => contains_self(t, name),
+                    _ => false,
+                })
+            }),
+            _ => false,
+        },
+        TypeKind::Tuple(ts) => ts.iter().any(|t| contains_self(t, name)),
+        TypeKind::Array { elem, .. } => contains_self(elem, name),
+        _ => false,
+    }
+}
+
 /// Whether a type is `void`.
 fn is_void(ty: &Type) -> bool {
     matches!(ty.kind, TypeKind::Void)
@@ -1266,6 +1305,30 @@ mod tests {
     #[test]
     fn a_non_main_function_may_take_parameters_and_return() {
         assert!(errors("fn f(x: i32) -> i32 { x }\n").is_empty());
+    }
+
+    #[test]
+    fn a_struct_that_holds_itself_inline_is_an_error() {
+        let e = errors("struct List { value: i32, next: Option<List> }\n");
+        assert_eq!(e, ["struct `List` contains itself without indirection"]);
+    }
+
+    #[test]
+    fn a_struct_that_holds_itself_directly_is_an_error() {
+        let e = errors("struct S { me: S }\n");
+        assert_eq!(e, ["struct `S` contains itself without indirection"]);
+    }
+
+    #[test]
+    fn a_struct_behind_indirection_is_fine() {
+        assert!(errors("struct List { next: Box<List> }\n").is_empty());
+        assert!(errors("struct Tree { children: Vec<Tree> }\n").is_empty());
+        assert!(errors("struct Node { next: Option<Box<Node>> }\n").is_empty());
+    }
+
+    #[test]
+    fn a_struct_that_does_not_hold_itself_is_fine() {
+        assert!(errors("struct Point { x: f32, y: f32 }\n").is_empty());
     }
 
     #[test]
