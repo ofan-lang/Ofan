@@ -25,6 +25,9 @@
 //!
 //! Rule 3.4 (self-containment): a struct cannot hold itself inline; the self must sit
 //! behind an indirection such as `Box`, a reference or a raw pointer.
+//!
+//! Rule 3.9: a derive names its target type with the type's own parameters, not concrete
+//! arguments (`derive Equal on Pair<T>;`, not `Pair<i32>`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -100,6 +103,20 @@ impl Resolver {
     /// Checks the names a declaration binds: no field or method is declared twice (3.4, 3.7).
     fn declarations(&mut self, file: &File) {
         self.aliases(file);
+        // The generic parameters each struct or enum of the file declares, for derives.
+        let mut type_params: HashMap<String, Vec<String>> = HashMap::new();
+        for item in &file.items {
+            let (name, generics) = match &item.kind {
+                ItemKind::Struct(s) => (&s.name.name, &s.generics),
+                ItemKind::Enum(e) => (&e.name.name, &e.generics),
+                _ => continue,
+            };
+            let params = declared_params(generics)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            type_params.insert(name.clone(), params);
+        }
         // Methods of a type, gathered across its inherent `impl` blocks.
         let mut methods: HashMap<String, HashSet<String>> = HashMap::new();
         for item in &file.items {
@@ -136,8 +153,55 @@ impl Resolver {
                     self.main_signature(f);
                 }
                 ItemKind::TypeAlias(a) => self.alias_generics(a),
+                ItemKind::Derive(d) => self.derive_params(d, &type_params),
                 _ => {}
             }
+        }
+    }
+
+    /// A derive names its target type with the type's own parameters, not concrete ones (3.9).
+    fn derive_params(&mut self, d: &DeriveDecl, type_params: &HashMap<String, Vec<String>>) {
+        let TypeKind::Path(p) = &d.ty.kind else {
+            return;
+        };
+        let [seg] = p.segments.as_slice() else { return };
+        let Some(params) = type_params.get(&seg.name.name) else {
+            return; // Not a type declared in this file.
+        };
+        if params.is_empty() {
+            return; // A non-generic type takes no arguments.
+        }
+        // The arguments written on the derive target, as bare names.
+        let args: Vec<Option<&str>> = seg
+            .args
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|a| match a {
+                GenericArg::Type(t) => match &t.kind {
+                    TypeKind::Path(p) => match p.segments.as_slice() {
+                        [s] if s.args.is_none() => Some(s.name.name.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let names_own_params = args.len() == params.len()
+            && args.iter().zip(params).all(|(a, p)| *a == Some(p.as_str()));
+        if !names_own_params {
+            let traits = d
+                .traits
+                .iter()
+                .map(path_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let params = params.join(", ");
+            self.diags.push(
+                Diagnostic::error(d.ty.span, "a derive names the type with its own parameters")
+                    .with_help(format!("`derive {traits} on {}<{params}>;`", seg.name.name)),
+            );
         }
     }
 
@@ -924,6 +988,15 @@ fn contains_self(ty: &Type, name: &str) -> bool {
     }
 }
 
+/// A path written as its segment names joined by `::`.
+fn path_string(p: &Path) -> String {
+    p.segments
+        .iter()
+        .map(|s| s.name.name.as_str())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
 /// Whether a type is `void`.
 fn is_void(ty: &Type) -> bool {
     matches!(ty.kind, TypeKind::Void)
@@ -1329,6 +1402,24 @@ mod tests {
     #[test]
     fn a_struct_that_does_not_hold_itself_is_fine() {
         assert!(errors("struct Point { x: f32, y: f32 }\n").is_empty());
+    }
+
+    #[test]
+    fn a_derive_with_concrete_arguments_is_an_error() {
+        let e = errors("struct Pair<T> { a: T, b: T }\nderive Equal on Pair<i32>;\n");
+        assert_eq!(e, ["a derive names the type with its own parameters"]);
+    }
+
+    #[test]
+    fn a_derive_with_the_types_own_parameters_is_fine() {
+        assert!(
+            errors("struct Pair<T> { a: T, b: T }\nderive Equal, Debug on Pair<T>;\n").is_empty()
+        );
+    }
+
+    #[test]
+    fn a_derive_on_a_non_generic_type_is_fine() {
+        assert!(errors("struct Point { x: i32, y: i32 }\nderive Equal on Point;\n").is_empty());
     }
 
     #[test]
