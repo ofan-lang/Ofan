@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use ofan::{CheckOutcome, check};
+use ofan::{CheckOutcome, Severity, check, diag::line_col, normalized_text};
 
 const USAGE: &str = "usage: ofan check <file.ofan>";
 
@@ -23,11 +23,17 @@ fn run_check(path: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let text = normalized_text(&source);
     match check(&source) {
         CheckOutcome::Accepted => ExitCode::SUCCESS,
         CheckOutcome::Rejected(diags) => {
             for d in diags {
-                eprintln!("error: {}", d.message);
+                let (line, col) = line_col(&text, d.span.lo);
+                let kind = match d.severity {
+                    Severity::Error => "error",
+                    Severity::Warning => "warning",
+                };
+                eprintln!("{path}:{line}:{col}: {kind}: {}", d.message);
                 if let Some(help) = d.help {
                     eprintln!("  help: {help}");
                 }
