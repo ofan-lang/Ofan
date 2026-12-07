@@ -1,12 +1,15 @@
-//! Name resolution (Parts 2.2 to 2.4 of the reference).
+//! Name resolution (Parts 2.2 to 3.7 of the reference).
 //!
-//! The first rule it enforces is 2.7: a `let` is visible only after its line. A name
-//! that a scope binds with `let`, used before that `let`, is "not declared before this
-//! statement". Names that no scope binds are left alone: items, imports, the prelude and
-//! the built-in names are resolved in later increments, so an unknown name is not an
-//! error yet.
+//! Rule 2.7: a `let` is visible only after its line. A name that a scope binds with
+//! `let`, used before that `let`, is "not declared before this statement". Names that no
+//! scope binds are left alone: items, imports, the prelude and the built-in names are
+//! resolved in later increments, so an unknown name is not an error yet.
+//!
+//! Rules 3.4 and 3.7: a declaration binds a name only once in one namespace. A field
+//! declared twice in a struct or variant, or a method defined twice on one type across
+//! its inherent `impl` blocks, is a duplicate.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
@@ -17,6 +20,7 @@ pub fn resolve(file: &File) -> Vec<Diagnostic> {
         scopes: Vec::new(),
         diags: Vec::new(),
     };
+    r.declarations(file);
     for item in &file.items {
         r.item(item);
     }
@@ -38,6 +42,52 @@ struct Resolver {
 }
 
 impl Resolver {
+    /// Checks the names a declaration binds: no field or method is declared twice (3.4, 3.7).
+    fn declarations(&mut self, file: &File) {
+        // Methods of a type, gathered across its inherent `impl` blocks.
+        let mut methods: HashMap<String, HashSet<String>> = HashMap::new();
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Struct(s) => self.fields(&s.name.name, &s.fields),
+                ItemKind::Enum(e) => {
+                    for v in &e.variants {
+                        if let VariantData::Struct(fields) = &v.data {
+                            self.fields(&v.name.name, fields);
+                        }
+                    }
+                }
+                ItemKind::Impl(i) if i.trait_.is_none() => {
+                    let Some(ty) = type_name(&i.ty) else { continue };
+                    let seen = methods.entry(ty.clone()).or_default();
+                    for m in &i.items {
+                        if let ItemKind::Fn(f) = &m.kind
+                            && !seen.insert(f.name.name.clone())
+                        {
+                            self.diags.push(Diagnostic::error(
+                                f.name.span,
+                                format!("duplicate method `{}` on `{ty}`", f.name.name),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Reports a field whose name repeats within one struct or variant (3.4).
+    fn fields(&mut self, container: &str, fields: &[Field]) {
+        let mut seen = HashSet::new();
+        for f in fields {
+            if !seen.insert(f.name.name.clone()) {
+                self.diags.push(Diagnostic::error(
+                    f.name.span,
+                    format!("duplicate field `{}` in `{container}`", f.name.name),
+                ));
+            }
+        }
+    }
+
     fn item(&mut self, item: &Item) {
         if let ItemKind::Fn(f) = &item.kind
             && let Some(body) = &f.body
@@ -301,6 +351,21 @@ impl Resolver {
     }
 }
 
+/// The written name of the type an `impl` is for, used to group its methods. A path type
+/// gives its segments (`geo::Point`); other type forms have no inherent methods here.
+fn type_name(ty: &Type) -> Option<String> {
+    match &ty.kind {
+        TypeKind::Path(p) => Some(
+            p.segments
+                .iter()
+                .map(|s| s.name.name.as_str())
+                .collect::<Vec<_>>()
+                .join("::"),
+        ),
+        _ => None,
+    }
+}
+
 /// The name a single-segment path refers to, if the path is one plain name.
 fn single_segment(p: &Path) -> Option<&Ident> {
     match p.segments.as_slice() {
@@ -367,5 +432,34 @@ mod tests {
     fn an_unknown_name_is_not_an_error_yet() {
         // `print` is a prelude name, resolved in a later increment, not an error now.
         assert!(errors("fn main() {\n    print(1);\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_repeated_field_is_a_duplicate() {
+        let e = errors("struct Point { x: f32, x: f32 }\n");
+        assert_eq!(e, ["duplicate field `x` in `Point`"]);
+    }
+
+    #[test]
+    fn distinct_fields_are_fine() {
+        assert!(errors("struct Point { x: f32, y: f32 }\n").is_empty());
+    }
+
+    #[test]
+    fn a_method_defined_twice_across_impls_is_a_duplicate() {
+        let e = errors(
+            "struct E { x: i32 }\nimpl E { fn draw(self) {} }\nimpl E { fn draw(self) {} }\n",
+        );
+        assert_eq!(e, ["duplicate method `draw` on `E`"]);
+    }
+
+    #[test]
+    fn the_same_method_name_on_different_types_is_fine() {
+        assert!(
+            errors(
+                "struct A {}\nstruct B {}\nimpl A { fn f(self) {} }\nimpl B { fn f(self) {} }\n"
+            )
+            .is_empty()
+        );
     }
 }
