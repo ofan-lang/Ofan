@@ -1,0 +1,24 @@
+name: Bug report
+description: Something does not work as The Ofan Reference says
+labels: ["type: bug", "status: needs-triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: A minimal `.ofan` program and what you saw.
+      render: ofan
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: The expected result, and the section of the reference that says so if you know it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      placeholder: commit or version, OS

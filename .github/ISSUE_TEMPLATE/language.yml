@@ -1,0 +1,26 @@
+name: Language change
+description: Propose a change to the Ofan language itself
+labels: ["area: language", "status: needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: A real program that is hard, unsafe or impossible to write today.
+      render: ofan
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: The new rule or syntax, with examples that should compile and examples that should fail.
+    validations:
+      required: true
+  - type: textarea
+    id: pillars
+    attributes:
+      label: Pillars
+      description: How the change affects the six pillars in docs/PHILOSOPHY.md, especially level 1 programs.
+    validations:
+      required: true

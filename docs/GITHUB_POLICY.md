@@ -36,6 +36,9 @@ Access that has not been used for six months is reduced to the previous role.
   surface) starts as an issue labeled `area: language`. It is decided and
   written into _The Ofan Reference_ before any implementation.
 - Questions and ideas go to Discussions or the Discord server, not to issues.
+- New issues use the issue templates, which add `status: needs-triage`. The
+  maintainer or a triager replaces it with `status: confirmed`, or closes the
+  issue with a closing label.
 
 ## Commits
 
@@ -74,21 +77,24 @@ Access that has not been used for six months is reduced to the previous role.
 
 ## Labels
 
-| Label                  | Use                                             |
-| ---------------------- | ----------------------------------------------- |
-| `type: bug`            | Something does not work as the reference says   |
-| `type: feature`        | New behavior                                    |
-| `type: docs`           | Documentation only                              |
-| `type: chore`          | Tooling, CI, dependencies                       |
-| `area: language`       | A change to the language itself                 |
-| `area: compiler`       | The compiler front end or back end              |
-| `area: reference`      | _The Ofan Reference_                            |
-| `area: editor`         | Editor support                                  |
-| `status: needs-triage` | New, not yet reviewed by the maintainer         |
-| `status: confirmed`    | Scope confirmed; ready to work on               |
-| `status: blocked`      | Waits on another issue or a decision            |
-| `good first issue`     | Small, well-defined, with guidance in the issue |
-| `help wanted`          | Open to anyone                                  |
+| Label                  | Use                                                      |
+| ---------------------- | -------------------------------------------------------- |
+| `type: bug`            | Something does not work as the reference says            |
+| `type: feature`        | New behavior                                             |
+| `type: docs`           | Documentation only                                       |
+| `type: chore`          | Tooling, CI, dependencies                                |
+| `area: language`       | A change to the language itself                          |
+| `area: compiler`       | The compiler front end or back end                       |
+| `area: reference`      | _The Ofan Reference_                                     |
+| `area: editor`         | Editor support                                           |
+| `status: needs-triage` | New, not yet reviewed by the maintainer                  |
+| `status: confirmed`    | Scope confirmed; ready to work on                        |
+| `status: blocked`      | Waits on another issue or a decision                     |
+| `good first issue`     | Small, well-defined, with guidance in the issue          |
+| `help wanted`          | Open to anyone                                           |
+| `duplicate`            | Closed: already reported elsewhere (link it)             |
+| `invalid`              | Closed: not a problem with this repository               |
+| `wontfix`              | Closed: out of scope or decided against, with the reason |
 
 ## Releases
 
