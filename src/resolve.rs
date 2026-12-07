@@ -31,6 +31,9 @@
 //!
 //! Rule 2.4: a `pub` alias cannot reach a less-visible type through its chain, which it
 //! would leak to other packages.
+//!
+//! Rule 2.3 (local vs module): a local may not take the name a scope uses as the start of
+//! a path (`json::parse`), because that name is a module or dependency.
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,6 +45,8 @@ pub fn resolve(file: &File) -> Vec<Diagnostic> {
     let mut r = Resolver {
         scopes: Vec::new(),
         diags: Vec::new(),
+        items: HashSet::new(),
+        module_heads: HashSet::new(),
     };
     r.declarations(file);
     for item in &file.items {
@@ -100,11 +105,22 @@ impl Scope {
 struct Resolver {
     scopes: Vec<Scope>,
     diags: Vec<Diagnostic>,
+    /// Names declared as items in the file: a path head equal to one of these is an in-file
+    /// type, not a module, so a local cannot collide with it (2.3).
+    items: HashSet<String>,
+    /// In the current function body, the names used as the head of a `::` path that are not
+    /// in-file items, so each is a module or dependency (2.3).
+    module_heads: HashSet<String>,
 }
 
 impl Resolver {
     /// Checks the names a declaration binds: no field or method is declared twice (3.4, 3.7).
     fn declarations(&mut self, file: &File) {
+        for item in &file.items {
+            if let Some(name) = item_name(item) {
+                self.items.insert(name.to_string());
+            }
+        }
         self.aliases(file);
         self.visibility_leaks(file);
         // The generic parameters each struct or enum of the file declares, for derives.
@@ -465,7 +481,13 @@ impl Resolver {
                     collect_pat_bindings(pat, &mut params);
                 }
             }
+            // The module names this body uses as path heads, for the local-collision rule.
+            let mut heads = HashSet::new();
+            collect_block_heads(body, &mut heads);
+            heads.retain(|h| !self.items.contains(h));
+            self.module_heads = heads;
             self.block_with(body, params);
+            self.module_heads.clear();
         }
     }
 
@@ -505,6 +527,17 @@ impl Resolver {
                     collect_pat_bindings(pat, &mut bindings);
                     for (name, mutable) in bindings {
                         self.shadow_check(&name, pat.span, init.as_ref());
+                        if self.module_heads.contains(&name) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    pat.span,
+                                    format!(
+                                        "the local `{name}` has the name of the module `{name}`, which its scope uses as the start of a path"
+                                    ),
+                                )
+                                .with_help(format!("rename the local, so `{name}::` stays the module")),
+                            );
+                        }
                         self.bind(name, mutable, init.is_some());
                     }
                 }
@@ -1080,6 +1113,177 @@ fn contains_self(ty: &Type, name: &str) -> bool {
     }
 }
 
+/// The declared name of an item, when it has one.
+fn item_name(item: &Item) -> Option<&str> {
+    Some(match &item.kind {
+        ItemKind::Fn(f) => &f.name.name,
+        ItemKind::Struct(s) => &s.name.name,
+        ItemKind::Enum(e) => &e.name.name,
+        ItemKind::Trait(t) => &t.name.name,
+        ItemKind::TypeAlias(a) => &a.name.name,
+        ItemKind::BoundAlias(a) => &a.name.name,
+        ItemKind::Static(s) => &s.name.name,
+        ItemKind::Mod(m) => &m.name.name,
+        ItemKind::Const(c) => return c.name.as_ref().map(|n| n.name.as_str()),
+        _ => return None,
+    })
+}
+
+/// Collects the head of every `::` path (two or more segments) a block uses, so a local
+/// that takes a module's name can be told from one that does not (2.3).
+fn collect_block_heads(block: &Block, out: &mut HashSet<String>) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { ty, init, .. } => {
+                if let Some(ty) = ty {
+                    collect_type_heads(ty, out);
+                }
+                if let Some(init) = init {
+                    collect_expr_heads(init, out);
+                }
+            }
+            StmtKind::Const(c) => collect_expr_heads(&c.value, out),
+            StmtKind::Expr { expr, .. } => collect_expr_heads(expr, out),
+        }
+    }
+    if let Some(tail) = &block.tail {
+        collect_expr_heads(tail, out);
+    }
+}
+
+fn collect_type_heads(ty: &Type, out: &mut HashSet<String>) {
+    match &ty.kind {
+        TypeKind::Path(p) => {
+            if p.segments.len() >= 2 {
+                out.insert(p.segments[0].name.name.clone());
+            }
+            for seg in &p.segments {
+                if let Some(args) = &seg.args {
+                    for a in args {
+                        if let GenericArg::Type(t) = a {
+                            collect_type_heads(t, out);
+                        }
+                    }
+                }
+            }
+        }
+        TypeKind::Ref { ty, .. } | TypeKind::RawPtr { ty, .. } | TypeKind::Slice(ty) => {
+            collect_type_heads(ty, out)
+        }
+        TypeKind::Array { elem, .. } => collect_type_heads(elem, out),
+        TypeKind::Tuple(ts) => ts.iter().for_each(|t| collect_type_heads(t, out)),
+        TypeKind::Fn { params, ret } => {
+            params.iter().for_each(|t| collect_type_heads(t, out));
+            if let Some(ret) = ret {
+                collect_type_heads(ret, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_expr_heads(expr: &Expr, out: &mut HashSet<String>) {
+    let each =
+        |es: &[Expr], out: &mut HashSet<String>| es.iter().for_each(|e| collect_expr_heads(e, out));
+    match &expr.kind {
+        ExprKind::Path(p) => {
+            if p.segments.len() >= 2 {
+                out.insert(p.segments[0].name.name.clone());
+            }
+        }
+        ExprKind::Lit(_) | ExprKind::SelfValue | ExprKind::Break(_) | ExprKind::Continue(_) => {}
+        ExprKind::Format(parts) => {
+            for part in parts {
+                if let FmtPart::Hole { expr, .. } = part {
+                    collect_expr_heads(expr, out);
+                }
+            }
+        }
+        ExprKind::Paren(e)
+        | ExprKind::Unary(_, e)
+        | ExprKind::Field(e, _)
+        | ExprKind::TupleField(e, _, _)
+        | ExprKind::Try(e)
+        | ExprKind::Return(Some(e)) => collect_expr_heads(e, out),
+        ExprKind::Cast(e, ty) => {
+            collect_expr_heads(e, out);
+            collect_type_heads(ty, out);
+        }
+        ExprKind::Return(None) => {}
+        ExprKind::Tuple(es) | ExprKind::Array(es) => each(es, out),
+        ExprKind::ArrayRepeat { len, value } => {
+            collect_expr_heads(len, out);
+            collect_expr_heads(value, out);
+        }
+        ExprKind::Struct { path, fields, base } => {
+            if path.segments.len() >= 2 {
+                out.insert(path.segments[0].name.name.clone());
+            }
+            for f in fields {
+                if let Some(v) = &f.value {
+                    collect_expr_heads(v, out);
+                }
+            }
+            if let Some(base) = base {
+                collect_expr_heads(base, out);
+            }
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+            collect_expr_heads(a, out);
+            collect_expr_heads(b, out);
+        }
+        ExprKind::Range { lo, hi, .. } => {
+            if let Some(lo) = lo {
+                collect_expr_heads(lo, out);
+            }
+            if let Some(hi) = hi {
+                collect_expr_heads(hi, out);
+            }
+        }
+        ExprKind::Call(callee, args) => {
+            collect_expr_heads(callee, out);
+            each(args, out);
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            collect_expr_heads(receiver, out);
+            each(args, out);
+        }
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => collect_block_heads(b, out),
+        ExprKind::If { cond, then, else_ } => {
+            collect_cond_heads(cond, out);
+            collect_block_heads(then, out);
+            if let Some(e) = else_ {
+                collect_expr_heads(e, out);
+            }
+        }
+        ExprKind::Match(scrutinee, arms) => {
+            collect_expr_heads(scrutinee, out);
+            for arm in arms {
+                if let Some(g) = &arm.guard {
+                    collect_expr_heads(g, out);
+                }
+                collect_expr_heads(&arm.body, out);
+            }
+        }
+        ExprKind::Loop(_, b) => collect_block_heads(b, out),
+        ExprKind::While(_, cond, b) => {
+            collect_cond_heads(cond, out);
+            collect_block_heads(b, out);
+        }
+        ExprKind::For { iter, body, .. } => {
+            collect_expr_heads(iter, out);
+            collect_block_heads(body, out);
+        }
+        ExprKind::Closure { body, .. } => collect_expr_heads(body, out),
+    }
+}
+
+fn collect_cond_heads(cond: &Cond, out: &mut HashSet<String>) {
+    match cond {
+        Cond::Expr(e) | Cond::Let(_, e) => collect_expr_heads(e, out),
+    }
+}
+
 /// The name of a single-segment path type, used to follow an alias to the type it names.
 fn type_head(ty: &Type) -> Option<&str> {
     match &ty.kind {
@@ -1544,6 +1748,33 @@ mod tests {
     #[test]
     fn a_package_alias_of_a_package_type_is_fine() {
         assert!(errors("move struct Secret { v: u32 }\nalias Hidden = Secret;\n").is_empty());
+    }
+
+    #[test]
+    fn a_local_named_like_a_module_path_head_is_an_error() {
+        let e = errors(
+            "fn f(s: &str) -> i32 {\n    let json = json::parse(s);\n    json::write(&json)\n}\n",
+        );
+        assert_eq!(
+            e,
+            [
+                "the local `json` has the name of the module `json`, which its scope uses as the start of a path"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_local_not_used_as_a_path_head_is_fine() {
+        assert!(errors("fn f() {\n    let json = 1;\n    print(json);\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_path_head_that_is_an_in_file_type_does_not_flag_a_local() {
+        // `Color::Red` has head `Color`, a declared enum; the local `color` does not collide.
+        assert!(
+            errors("enum Color { Red, Blue }\nfn f() {\n    let color = Color::Red;\n    use_it(color);\n}\n")
+                .is_empty()
+        );
     }
 
     #[test]
