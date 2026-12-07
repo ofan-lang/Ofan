@@ -1,0 +1,10 @@
+# error: `name` was moved in the previous iteration
+#   help: `consume(name.clone())` to give each iteration its own copy
+fn consume(s: String) { print(s); }
+
+fn main() {
+    let name = String::from("ana");
+    for i in 0..3 {
+        consume(name);
+    }
+}

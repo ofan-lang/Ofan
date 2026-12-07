@@ -1,0 +1,7 @@
+# error: this arm is unreachable: the arm `_` before it matches every value
+fn f(n: i32) -> i32 {
+    match n {
+        _ => 1,
+        5 => 2,
+    }
+}

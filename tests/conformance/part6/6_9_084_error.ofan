@@ -1,0 +1,7 @@
+# error: `bump` is exported and its body writes `self`
+#   help: `pub fn bump(mut self)`
+struct Counter { n: u32 }
+
+impl Counter {
+    pub fn bump(self) { self.n += 1; }
+}

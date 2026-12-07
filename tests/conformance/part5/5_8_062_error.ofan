@@ -1,0 +1,11 @@
+# error: `ORIGIN` is a `const` of type `Point`; a pattern compares only integers, chars, bools and strings
+#   help: `p if p == ORIGIN => home(),`
+struct Point { x: i32, y: i32 }
+const ORIGIN: Point = Point { x = 0, y = 0 };
+
+fn home() {}
+fn away() {}
+
+fn go(p: Point) {
+    match p { ORIGIN => home(), _ => away() }
+}

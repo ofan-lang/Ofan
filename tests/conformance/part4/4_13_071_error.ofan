@@ -1,0 +1,5 @@
+# error: `@layout(c)` is not valid on an enum in version 1
+#   help: `@layout(tag = i32)`, or the integer type of the C header; C reads the value as that integer
+@layout(c)
+enum Mode { Off, On }
+fn main() {}

@@ -1,0 +1,15 @@
+# compiles
+fn count_big(nums: &[i32]) -> usize {
+    nums.iter().filter(fn(x) x > 10).count()          # x: &&i32; compares the values
+}
+
+fn has_ana(names: &[&str]) -> bool {
+    names.iter().any(fn(n) n == "ana")                # n: &&str
+}
+
+fn main() {
+    let name = String::from("quit");
+    if name == "quit" { print("bye"); }              # String == str
+    let nan = 0.0 / 0.0;
+    print(nan == nan);                               # false
+}

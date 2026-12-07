@@ -1,0 +1,37 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+fn make(name: &str) -> Noisy {
+    Noisy { name = String::from(name) }
+}
+
+fn tail() -> usize {
+    let local = make("local");
+    print(f"{local.name}");
+    make("temp").name.len()
+}
+
+fn main() {
+    let n = make("t").name.len();          # the temporary is dropped here
+    print("after the let");
+    match make("m") {
+        _ => print("in the arm"),
+    }                                      # the scrutinee is dropped here
+    if make("c").name.len() > 0 {          # the condition's temporary is dropped first
+        print("then");
+    }
+    let k = tail();
+}
+# drop t
+# after the let
+# in the arm
+# drop m
+# drop c
+# then
+# local
+# drop temp
+# drop local

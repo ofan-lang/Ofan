@@ -1,0 +1,8 @@
+# error: `&&` after `if let ... =` is not allowed
+#   help: `if let Some(user) = find(id) { if ready { ... } }`
+fn find(id: i32) -> Option<i32> { Some(id) }
+
+fn main() {
+    let ready = true;
+    if let Some(user) = find(1) && ready { print("go"); }
+}

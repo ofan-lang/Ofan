@@ -1,0 +1,8 @@
+# compiles
+fn main() {
+    let name = String::from("Ana");
+    let short = true;
+    let shown: &str = if short { &name } else { "anonymous" };   # each branch is a known site
+    let n = if short { 1 } else { return };                      # `never` joins with i32
+    print(f"{shown} {n}");
+}

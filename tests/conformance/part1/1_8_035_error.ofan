@@ -1,0 +1,5 @@
+# error: invalid escape `\q`
+#   help: the escapes are \n \r \t \\ \" \' \0 and \u{H}
+fn main() {
+    let s = "a\qb";
+}

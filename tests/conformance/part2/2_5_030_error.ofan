@@ -1,0 +1,4 @@
+# error: `@layout` needs a mode
+#   help: `@layout(c)`, `@layout(packed)` or `@layout(align = N)`, or `@layout(tag = T)` on a field-less enum
+@layout
+struct Pixel { r: u8, g: u8, b: u8 }

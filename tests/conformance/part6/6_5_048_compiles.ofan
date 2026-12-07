@@ -1,0 +1,9 @@
+# compiles
+struct Person { name: String, tags: Vec<String>, age: i32 }
+
+fn main() {
+    let p = Person { name = String::from("ana"), tags = Vec::new(), age = 30 };
+    let n = p.name;              # moves the path p.name
+    print(f"{p.age}");           # another path: fine
+    print(n);
+}

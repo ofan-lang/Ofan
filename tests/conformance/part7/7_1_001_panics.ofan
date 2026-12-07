@@ -1,0 +1,9 @@
+# panics
+fn at(v: &Vec<i32>, i: usize) -> i32 {
+    v[i]          # the message gives the index, its type and the length
+}
+
+fn main() {
+    let v: Vec<i32> = Vec::new();
+    let x = at(&v, 3);
+}

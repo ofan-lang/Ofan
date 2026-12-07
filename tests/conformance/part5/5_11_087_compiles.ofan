@@ -1,0 +1,7 @@
+# compiles
+# warning: this plain string holds `{x}`, which looks like a hole, and plain strings have no holes
+#   help: write `f"..."` to format
+fn main() {
+    let x = 1;
+    print("{x}");                # prints the text {x}
+}

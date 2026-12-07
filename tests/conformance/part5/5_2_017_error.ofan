@@ -1,0 +1,6 @@
+# error: `--n` is two negations, not a decrement
+#   help: `n -= 1;` to decrement, or `-(-n)` for a double negation
+fn main() {
+    let mut n = 3;
+    while n > 0 { --n; }
+}

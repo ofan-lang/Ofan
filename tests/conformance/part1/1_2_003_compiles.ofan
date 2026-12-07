@@ -1,0 +1,13 @@
+# compiles
+# a line comment
+fn main() {
+    let x = 1;  # a trailing comment
+}
+
+##
+a block comment
+that spans lines
+##
+
+### Adds two numbers.
+fn add(a: i32, b: i32) -> i32 { a + b }

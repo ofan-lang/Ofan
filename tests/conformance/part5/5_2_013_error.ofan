@@ -1,0 +1,8 @@
+# error: `&&` and `||` together need parentheses
+#   help: `(a && b) || c`, or `a && (b || c)`
+fn main() {
+    let a = true;
+    let b = false;
+    let c = true;
+    let ok = a && b || c;
+}

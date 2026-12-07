@@ -1,0 +1,5 @@
+# compiles
+struct Peekable<I needs Iterator> {
+    iter: I,
+    peeked: Option<Option<I::Item>>,
+}

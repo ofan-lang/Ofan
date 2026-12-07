@@ -1,0 +1,14 @@
+# compiles
+trait Named { fn name(self) -> &str; }
+struct Person { name: String }
+impl Named on Person { fn name(self) -> &str { &self.name } }
+
+fn name_len<T needs Named>(x: &T) -> usize { x.name().len() }   # T only behind &: may be unsized
+fn twice<T needs Clone>(x: T) -> (T, T) { (x.clone(), x) }       # T by value: sized
+
+fn main() {
+    let p = Person { name = String::from("Ana") };
+    let a = name_len(&p);
+    let boxed: Box<dyn Named> = Box::new(Person { name = String::from("Bo") });
+    let b = name_len(&*boxed);                                   # T is dyn Named
+}

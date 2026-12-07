@@ -1,0 +1,8 @@
+# error: a cast next to `<` needs parentheses
+#   Ofan reads `(n as i64) < limit`; after `as`, `<` could also start generic arguments
+#   help: `(n as i64) < limit`
+fn main() {
+    let n: i32 = 3;
+    let limit: i64 = 10;
+    if n as i64 < limit { print("small"); }
+}

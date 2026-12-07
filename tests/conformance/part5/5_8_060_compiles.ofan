@@ -1,0 +1,21 @@
+# compiles
+enum Event {
+    Quit,
+    Close,
+    Click(i32, i32),
+    Key { code: char, shift: bool },
+}
+
+fn handle(event: Event) -> i32 {
+    match event {
+        Event::Key { code = 'a'..='z', shift = false } => 1,
+        Event::Key { code, .. } => code as i32,
+        Event::Click(x, y) if x < 0 || y < 0 => -1,
+        Event::Click(x, y) => x + y,
+        Event::Quit | Event::Close => 0,
+    }
+}
+
+fn main() {
+    print(handle(Event::Click(1, 2)));
+}

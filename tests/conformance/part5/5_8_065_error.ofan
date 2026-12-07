@@ -1,0 +1,12 @@
+# error: `content` is part of a borrowed value and cannot be moved out of it
+#   help: `keep(&content)` to pass a borrow, or `content.clone()` for an owned copy
+enum Shape { Circle(f64), Text { content: String } }
+
+fn keep(s: String) {}
+
+fn show(shape: &Shape) {
+    match shape {
+        Shape::Text { content } => keep(content),
+        _ => {},
+    }
+}

@@ -1,0 +1,5 @@
+# error: `0X` is not a valid prefix
+#   help: use `0x`
+fn main() {
+    let a = 0XFF;
+}

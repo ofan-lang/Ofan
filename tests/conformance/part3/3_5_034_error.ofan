@@ -1,0 +1,7 @@
+# error: `as` does not convert an integer to an enum
+#   help: `derive TryFrom on Op;` and `Op::try_from(x)`
+enum Op { Load, Store }
+
+fn from_code(x: i32) -> Op {
+    x as Op
+}

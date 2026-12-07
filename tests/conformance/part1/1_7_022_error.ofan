@@ -1,0 +1,5 @@
+# error: octal literals do not exist
+#   help: use `0x` or decimal
+fn main() {
+    let a = 0o17;
+}

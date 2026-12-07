@@ -1,0 +1,5 @@
+# error: `(i32, i32)` has 2 elements, index 2 is out of range
+fn main() {
+    let pair = (1, 2);
+    let z = pair.2;
+}

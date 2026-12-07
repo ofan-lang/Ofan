@@ -1,0 +1,10 @@
+# compiles
+fn main() {
+    let a = 0.1;
+    let b = 0.2;
+    let y = a * b + 1.0;             # two roundings, never fused
+    let z = a.mul_add(b, 1.0);       # one rounding, written
+    print(0.1 + 0.2);                # 0.30000000000000004
+    print(84.0);                     # 84.0
+    print(f"{y} {z}");
+}

@@ -1,0 +1,4 @@
+# compiles
+pub move struct Settings { width: i32 }
+@deprecated("use Settings")
+pub alias Config = Settings;               # the old name stays, with a warning at its uses

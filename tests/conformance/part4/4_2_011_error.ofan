@@ -1,0 +1,5 @@
+# error: unary `-` is valid only on signed types
+fn main() {
+    let a: u32 = 5;
+    let b = -a;
+}

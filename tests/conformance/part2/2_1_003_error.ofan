@@ -1,0 +1,6 @@
+# error: this `if` has type `i32` and is not the last expression of its block
+#   help: end it with `;`
+fn run(flag: bool) {
+    if flag { 1 } else { 2 }
+    print("done");
+}

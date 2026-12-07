@@ -1,0 +1,4 @@
+# error: `parse` is not in scope in `lexer`; it is a fn of the root file src/main.ofan
+#   help: `use parse;`
+# src/lexer.ofan
+fn count(src: &str) -> i32 { parse(src) }

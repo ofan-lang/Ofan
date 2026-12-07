@@ -1,0 +1,5 @@
+# error: cannot move `r.name` out from behind `&mut`
+#   help: `r.name.clone()`, or `replace(&mut r.name, new_value)`
+struct Person { name: String, age: i32 }
+
+fn into_name(r: &mut Person) -> String { r.name }

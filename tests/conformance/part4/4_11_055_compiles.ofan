@@ -1,0 +1,7 @@
+# compiles
+fn sum_all(it: &mut dyn Iterator with Item = i32) -> i32 {
+    let mut t = 0;
+    while let Some(x) = it.next() { t += x; }
+    t
+}
+fn main() {}

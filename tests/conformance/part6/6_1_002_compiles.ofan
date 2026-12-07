@@ -1,0 +1,8 @@
+# compiles
+fn consume(s: String) { print(s); }
+
+fn main() {
+    let a = String::from("ana");
+    let b = a;                  # a moves into b
+    consume(b);                 # b moves into consume
+}

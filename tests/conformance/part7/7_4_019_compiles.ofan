@@ -1,0 +1,32 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+enum AppError { Msg(String) }
+
+impl From<String> on AppError {
+    fn from(e: String) -> AppError {
+        print("convert");
+        AppError::Msg(e)
+    }
+}
+
+fn parse(n: i32) -> Checked<i32, String> {
+    if n < 0 { Err(String::from("negative")) } else { Ok(n) }
+}
+
+fn run(n: i32) -> Checked<i32, AppError> {
+    let guard = Noisy { name = String::from("guard") };
+    let v = parse(n)?;
+    print("parsed");
+    Ok(v)
+}
+
+fn main() {
+    let r = run(-1);
+}
+# convert
+# drop guard

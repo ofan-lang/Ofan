@@ -1,0 +1,4 @@
+# compiles
+fn main() {
+    let arrow = "\u{2067}";   # a bidirectional control, written as an escape
+}

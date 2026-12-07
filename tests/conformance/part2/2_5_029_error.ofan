@@ -1,0 +1,4 @@
+# error: unknown attribute `@tset`
+#   help: did you mean `@test`?
+@tset
+fn adds() {}

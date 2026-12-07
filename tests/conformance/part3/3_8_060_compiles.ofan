@@ -1,0 +1,11 @@
+# compiles
+struct Vec2 { x: f32, y: f32 }
+struct Meters { v: f32 }
+
+impl Equal on Vec2 {                     # the type is local
+    fn equal(self, other: &Vec2) -> bool { self.x == other.x && self.y == other.y }
+}
+
+impl From<Meters> on f32 {               # a trait argument is local
+    fn from(m: Meters) -> f32 { m.v }
+}

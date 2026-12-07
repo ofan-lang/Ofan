@@ -1,0 +1,12 @@
+# compiles
+fn main() {
+    let name = "Ana";
+    let score = 9.41;
+    let n = 42;
+    let c = 'x';
+    print(f"{name} scored {score:.1}");       # Ana scored 9.4
+    print(f"[{n:>8}] [{n:<8}] [{n:^8}] [{n:08}]");
+    print(f"{n::>5}");                        # the fill is `:`
+    print(f"[{c:'^9}] {{literal braces}}");
+    print(f"{score * 2.0:.2}");
+}

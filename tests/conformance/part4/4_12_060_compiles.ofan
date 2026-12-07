@@ -1,0 +1,13 @@
+# compiles
+struct Vec3 { x: f32, y: f32, z: f32 }       # Copy, with no marker
+move struct Handle { id: u32 }               # never Copy
+
+fn main() {
+    let v = Vec3 { x = 1.0, y = 2.0, z = 3.0 };
+    let a = v;
+    let b = v;                               # v is still usable
+    let grid: [1024 of u8] = [1024 of 0];
+    let g = copy grid;                       # the copy is written: no warning
+    let h = Handle { id = 1 };
+    let k = h;                               # moved
+}

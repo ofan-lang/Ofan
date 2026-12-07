@@ -1,0 +1,3 @@
+# error: a comma between bounds; bounds are combined with `+`
+#   help: `trait Error needs Debug + Display {`
+trait Error needs Debug, Display { }

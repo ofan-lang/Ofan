@@ -1,0 +1,4 @@
+# error: a function is declared at module level, not inside a block
+fn outer() {
+    fn inner() {}
+}

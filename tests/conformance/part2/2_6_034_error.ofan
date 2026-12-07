@@ -1,0 +1,4 @@
+# error: `main` returns `void` or `Checked<void, E>`
+fn main() -> i32 {
+    0
+}

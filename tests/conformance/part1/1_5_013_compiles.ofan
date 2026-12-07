@@ -1,0 +1,5 @@
+# compiles
+fn main() {
+    let module = 3;
+    let type = 4;
+}

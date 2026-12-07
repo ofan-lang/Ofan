@@ -1,0 +1,6 @@
+# error: expected `;` after the statement
+#   help: a statement ends with `;`; a newline does not end it
+fn main() {
+    let a = 1
+    let b = 2;
+}

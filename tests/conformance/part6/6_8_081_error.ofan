@@ -1,0 +1,4 @@
+# error: `r1` is invariant in `Slot`, not covariant: the field `cell` holds `&r1 mut Vec<&r1 str>`
+#   help: remove the pin, or change the field
+@variance(r1 = covariant)
+pub move struct Slot<r1> { cell: &r1 mut Vec<&r1 str> }

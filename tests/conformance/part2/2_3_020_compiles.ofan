@@ -1,0 +1,9 @@
+# compiles
+enum Level { Debug, Info }
+
+fn code(l: Level) -> i32 {
+    match l {
+        Level::Debug => 0,
+        Level::Info => 1,
+    }
+}

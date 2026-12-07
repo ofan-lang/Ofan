@@ -1,0 +1,2 @@
+# error: the parameter `T` of the alias is not used in its type
+alias Wrap<T> = i32;

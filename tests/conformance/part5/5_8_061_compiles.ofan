@@ -1,0 +1,25 @@
+# compiles
+const OK: u16 = 200;
+const NOT_FOUND: u16 = 404;
+
+fn kind(status: u16) -> i32 {
+    match status {
+        OK => 0,
+        NOT_FOUND => 1,
+        500..=599 => 2,
+        other => if other < 200 { 3 } else { 4 },
+    }
+}
+
+fn sign(n: i32) -> i32 {
+    match n { -1 => -1, 0..=9 => 0, 10.. => 1, _ => -2 }
+}
+
+fn command(line: &str) -> i32 {
+    match line { "quit" => 1, "help" => 2, _ => 0 }
+}
+
+fn main() {
+    let c = command("quit");                     # a hole holds no string literal
+    print(f"{kind(404)} {sign(5)} {c}");
+}

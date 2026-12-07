@@ -1,0 +1,7 @@
+# error: the local `json` has the name of the module `json`, which its scope uses as the start of a path
+#   help: rename the local: `let doc = json::parse(s)?;`
+# the package depends on `json`
+fn reformat(s: &str) -> Checked<String, json::Error> {
+    let json = json::parse(s)?;
+    json::write(&json)
+}

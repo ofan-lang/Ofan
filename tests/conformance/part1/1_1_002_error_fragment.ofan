@@ -1,0 +1,5 @@
+# error: bidirectional control character in source
+#   help: in a string, write it as `\u{...}`
+fn main() {
+    let s = "abc‮def";
+}

@@ -1,0 +1,15 @@
+# compiles
+fn main() {
+    let n = 3;
+    let mut total = 0;
+    for i in 0..n + 1 { total += i; }       # 0, 1, 2, 3
+    for i in (0..n).rev() { total += i; }   # 2, 1, 0
+    for i in 5..2 { total += i; }           # no iterations
+    let mut v: Vec<i32> = Vec::new();
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    let tail = &v[1..];                     # an index form
+    let head = &v[..=1];
+    print(f"{total} {tail.len()} {head.len()}");
+}

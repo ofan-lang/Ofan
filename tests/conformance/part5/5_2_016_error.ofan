@@ -1,0 +1,5 @@
+# error: `.abs()` binds before the `-`
+#   help: `(-1).abs()` for 1, or `-(1.abs())` for -1
+fn main() {
+    let v = -1.abs();
+}

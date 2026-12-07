@@ -1,0 +1,6 @@
+# error: an integer never converts to an enum with `as`, because most integers name no variant
+#   help: `derive TryFrom on Tile;` and `Tile::try_from(3)`
+enum Tile { Empty, Wall }
+fn main() {
+    let t = 3 as Tile;
+}

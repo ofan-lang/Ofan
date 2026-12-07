@@ -1,0 +1,6 @@
+# error: `&self` is not a receiver
+#   help: `self`
+struct Counter { n: i32 }
+impl Counter {
+    fn get(&self) -> i32 { self.n }
+}

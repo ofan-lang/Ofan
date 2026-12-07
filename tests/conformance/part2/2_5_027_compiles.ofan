@@ -1,0 +1,9 @@
+# compiles
+@deprecated("use total")
+pub fn sum(a: i32, b: i32) -> i32 { a + b }
+
+@layout(c)
+struct Pixel { r: u8, g: u8, b: u8 }
+
+@open
+pub move enum Event { Quit, Key(char) }

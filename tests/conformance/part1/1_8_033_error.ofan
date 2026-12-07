@@ -1,0 +1,6 @@
+# error: a line break inside a `char` literal
+#   help: write `'\n'`
+fn main() {
+    let c = '
+    ';
+}

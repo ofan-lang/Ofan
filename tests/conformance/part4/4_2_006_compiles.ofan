@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let a: i8 = -128;        # fits: the `-` is part of the check
+    let b = 7;               # i32
+    let c = 2.5;             # f64
+    let d: u64 = 4_000_000_000;
+}

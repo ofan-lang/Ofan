@@ -1,0 +1,5 @@
+# compiles
+struct Parser<r1> {
+    source: &r1 str,
+    pos: usize,
+}

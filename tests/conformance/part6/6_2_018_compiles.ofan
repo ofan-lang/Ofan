@@ -1,0 +1,21 @@
+# compiles
+fn bump(c: &mut i32) { *c += 1; }
+
+fn twice(c: &mut i32) {
+    bump(c);                    # reborrowed: `c` is usable again
+    bump(c);
+}
+
+fn fill(buf: &mut Vec<u8>) {
+    let s: &mut [u8] = buf;     # reborrowed
+    s[0] = 1;
+    buf.push(2);                # `buf` is usable after the last use of `s`
+}
+
+fn main() {
+    let mut n = 0;
+    twice(&mut n);
+    let mut v: Vec<u8> = Vec::new();
+    v.push(0);
+    fill(&mut v);
+}

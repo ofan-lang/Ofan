@@ -1,0 +1,7 @@
+# error: `T` comes before the local type `Meters`, so another package could write the same impl
+#   help: write one impl for each concrete type
+struct Meters { v: f32 }
+
+impl<T> From<Meters> on T {
+    fn from(m: Meters) -> T { todo() }
+}

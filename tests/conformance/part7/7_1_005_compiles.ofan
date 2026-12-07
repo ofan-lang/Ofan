@@ -1,0 +1,13 @@
+# compiles
+use std::panic::PanicInfo;
+use std::process::abort;
+
+@panic_handler
+fn on_failure(info: &PanicInfo) -> never {
+    eprint(f"fatal: {info}");
+    abort()
+}
+
+fn main() {
+    print("started");
+}

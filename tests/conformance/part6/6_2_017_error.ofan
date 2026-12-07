@@ -1,0 +1,6 @@
+# error: cannot move a `String` out of `*r`
+#   help: `r.clone()`
+fn take(r: &String) -> String {
+    let s = *r;
+    s
+}

@@ -1,0 +1,5 @@
+# error: `main` takes no parameters
+#   help: read the arguments with `std::env::args`
+fn main(args: Vec<String>) {
+    print("hello");
+}

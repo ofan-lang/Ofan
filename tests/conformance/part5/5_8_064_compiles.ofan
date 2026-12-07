@@ -1,0 +1,18 @@
+# compiles
+enum State { Idle, Running(i32) }
+
+fn bump(s: &mut State) {
+    match s {                                    # `count` is a place in the referent
+        State::Running(count) => count += 1,
+        _ => {},
+    }
+}
+
+fn main() {
+    let mut s = State::Running(1);
+    bump(&mut s);
+    let table: Vec<(String, u32)> = Vec::new();
+    for (name, score) in &table { print(f"{name}: {score}"); }   # read-only places
+    let mut scores: Vec<i32> = Vec::new();
+    for x in &mut scores { *x += 1; }                           # a bare binding keeps the `&mut i32`
+}

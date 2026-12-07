@@ -1,0 +1,12 @@
+# compiles
+fn longest<r1>(a: &r1 str, b: &r1 str) -> &r1 str {
+    if a.len() > b.len() { a } else { b }
+}
+
+fn head(s: &str) -> &str { &s[0..1] }       # no tags: inferred, no `<...>`
+
+fn main() {
+    let name = String::from("ana");
+    print(longest("hola", name.as_str()));
+    print(head("abc"));
+}

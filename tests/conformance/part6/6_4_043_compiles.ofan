@@ -1,0 +1,19 @@
+# compiles
+struct User { name: String }
+
+impl User {
+    fn name(self) -> &str { &self.name }       # the result borrows from `self`
+}
+
+fn first_word(s: &str) -> &str { &s[0..1] }    # one input: the result borrows from `s`
+
+fn pick(v: &Vec<String>, i: &usize) -> &String { &v[*i] }   # `&usize` cannot give a `&String`: dropped
+
+fn app_name() -> &static str { "ofan" }
+
+fn main() {
+    let u = User { name = String::from("ana") };
+    print(u.name());
+    print(first_word("hello"));
+    print(app_name());
+}

@@ -1,0 +1,22 @@
+# compiles
+struct Cart { items: Vec<i32> }
+
+impl Cart {
+    fn total(self) -> i32 { 0 }
+}
+
+fn label(n: i32) -> String { f"item {n}".to_string() }
+
+fn main() {
+    let name = "ana";
+    let s = f"hello, {name.to_uppercase()}";     # the literal is the value of the `let`
+    print(s);                                     # the temporary lives as long as `s`
+    let ok = true;
+    let files = 3;
+    let msg = if ok { f"saved {files} files" } else { f"failed" };
+    print(msg);                                   # a branch of the `let`'s value
+    let cart = Cart { items = Vec::new() };
+    print(f"total: {cart.total()}");              # a temporary of the `print` statement
+    eprint(f"{files} done");
+    print(label(2));
+}

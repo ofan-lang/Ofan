@@ -1,0 +1,5 @@
+# error: `..3` is not a value; a range with a missing bound is valid only as an index or a pattern
+#   help: write the index form, `v[..3]`
+fn main() {
+    let r = ..3;
+}

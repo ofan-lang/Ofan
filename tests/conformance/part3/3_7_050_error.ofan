@@ -1,0 +1,10 @@
+# error: duplicate method `draw` on `Entity`
+struct Entity { x: i32 }
+
+impl Entity {
+    fn draw(self) { }
+}
+
+impl Entity {
+    fn draw(self) { }
+}

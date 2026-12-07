@@ -1,0 +1,6 @@
+# compiles
+enum Op { Load = 0x10, Store, Halt = 0x20 }
+
+fn code(op: Op) -> i32 {
+    op as i32                      # Store is 0x11
+}

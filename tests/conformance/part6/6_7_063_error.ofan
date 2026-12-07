@@ -1,0 +1,5 @@
+# error: `Parser` declares a region; write it
+#   help: `Parser<_>` if it relates to nothing else, or `Parser<r1>` with `<r1>` declared
+struct Parser<r1> { src: &r1 str, pos: usize }
+
+fn bad(p: &mut Parser) { }

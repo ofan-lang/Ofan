@@ -1,0 +1,11 @@
+# error: `names` is moved while `first` still borrows it
+#   help: use `first` before the move, or clone what you need
+fn main() {
+    let a = String::from("ana");
+    let b = a;                     # the bytes of `a` are copied to `b`; no code runs
+    let mut names = Vec::new();
+    names.push(b);
+    let first = &names[0];
+    let other = names;
+    let n = first.len();
+}

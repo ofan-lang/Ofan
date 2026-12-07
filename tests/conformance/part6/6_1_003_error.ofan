@@ -1,0 +1,7 @@
+# error: `a` was moved on line 3
+#   help: `a.clone()` if you need two independent values
+fn main() {
+    let a = String::from("ana");
+    let b = a;
+    print(a);
+}

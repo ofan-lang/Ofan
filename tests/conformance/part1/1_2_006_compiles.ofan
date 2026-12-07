@@ -1,0 +1,4 @@
+# compiles
+# warning: this line is a comment in Ofan; C directives do not exist
+#   help: `use` imports a module; integer types are built in (`u32`); write `# include` to keep this as a comment
+#include <stdio.h>

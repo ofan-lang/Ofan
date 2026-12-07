@@ -1,0 +1,6 @@
+# error: the String is a temporary destroyed at the end of the statement, and `s` still borrows it
+#   help: `let tmp = String::from("ana"); let s = &tmp;`
+fn main() {
+    let s = &String::from("ana");
+    print(s);
+}

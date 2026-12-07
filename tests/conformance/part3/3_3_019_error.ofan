@@ -1,0 +1,5 @@
+# error: `Leak` is pub, but `Secret` (through `Hidden`) is visible only in this package
+#   help: mark Secret pub: `pub move struct Secret` (or `pub copy struct`)
+move struct Secret { id: i32 }
+alias Hidden = Secret;
+pub alias Leak = Hidden;

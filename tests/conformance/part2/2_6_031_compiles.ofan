@@ -1,0 +1,8 @@
+# compiles
+fn check(n: i32) -> Checked<i32, AnyError> { Ok(n) }
+
+fn main() -> Checked<void, AnyError> {
+    let n = check(3)?;
+    print(f"{n}");
+    Ok(void)
+}

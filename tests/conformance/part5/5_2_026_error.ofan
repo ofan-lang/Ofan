@@ -1,0 +1,6 @@
+# error: `!` is the logical not of a `bool`; `mask` is a `u32`
+#   help: `mask == 0` tests for zero; `~mask` flips the bits
+fn main() {
+    let mask: u32 = 5;
+    let m = !mask;
+}

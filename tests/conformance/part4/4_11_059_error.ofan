@@ -1,0 +1,5 @@
+# error: `size_of::<T>()` needs the size of `T`, but `T` can be unsized: it appears only behind `&` in the signature
+#   help: if this function needs a sized `T`, write `<T needs Sized>`
+use std::mem::size_of;
+fn bytes<T>(x: &T) -> usize { size_of::<T>() }
+fn main() {}

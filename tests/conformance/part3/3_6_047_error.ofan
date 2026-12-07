@@ -1,0 +1,5 @@
+# error: `T::Output` could be the `Output` of `Add` or of `Mul`
+#   help: name each one: `fn f<A, M, T needs Add with Output = A + Mul with Output = M>(x: T) -> A`
+use std::ops::(Add, Mul);
+
+fn f<T needs Add + Mul>(x: T) -> T::Output { todo() }

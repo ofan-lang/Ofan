@@ -1,0 +1,9 @@
+# error: `p.name` was moved on line 5
+#   help: `p.name.clone()` for two values; `p.name = String::new();` to initialize it again
+struct Person { name: String, age: i32 }
+
+fn main() {
+    let p = Person { name = String::from("ana"), age = 30 };
+    let n = p.name;
+    print(p.name);
+}

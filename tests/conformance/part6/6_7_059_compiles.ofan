@@ -1,0 +1,6 @@
+# compiles
+struct Table { name: String }
+
+impl Table {
+    fn get<r1>(self, key: &r1 str) -> &r1 str { key }
+}

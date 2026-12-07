@@ -1,0 +1,5 @@
+# error: floats have no `%` operator
+#   help: `(-7.5).fmod(2.0)` is the remainder with the sign of the dividend (-1.5)
+fn main() {
+    let r = -7.5 % 2.0;
+}

@@ -1,0 +1,7 @@
+# error: this branch has type `i32`, and an `if` without `else` has type `void`
+#   help: add an `else` branch
+fn main() {
+    let ready = true;
+    if ready { 5 }
+    print("done");
+}

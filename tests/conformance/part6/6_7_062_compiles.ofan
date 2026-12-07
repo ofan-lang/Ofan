@@ -1,0 +1,20 @@
+# compiles
+struct Parser<r1> { src: &r1 str, pos: usize }
+
+impl<r1> Parser<r1> {
+    fn new(src: &r1 str) -> Parser<r1> { Parser { src = src, pos = 0 } }
+    fn rest(self) -> &r1 str { &self.src[self.pos..] }
+}
+
+fn feed(p: &mut Parser<_>, s: &str) { }                   # `_`: p holds a borrow
+fn first<r1>(p: &Parser<r1>) -> &r1 str { p.src }         # relating a region to the result needs a name
+fn count(p: &Parser<..>) -> usize { p.pos }               # all regions, still valid if Parser gains one
+
+struct Doc<r1> { p: Parser<r1> }                          # in a field, a name
+
+fn main() {
+    let text = String::from("hello");
+    let mut p: Parser<_> = Parser::new(text.as_str());
+    feed(&mut p, "x");
+    print(first(&p));
+}

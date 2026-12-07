@@ -1,0 +1,2 @@
+# error: fields of a variant are not grouped; each field writes its own type
+enum Shape { Rect { w, h: f32 } }

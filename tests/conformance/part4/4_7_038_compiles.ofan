@@ -1,0 +1,10 @@
+# compiles
+fn dot<N>(a: [N of f32], b: [N of f32]) -> f32 {
+    let mut s: f32 = 0.0;
+    let mut i = 0;
+    while i < a.len() { s += a[i] * b[i]; i += 1; }
+    s
+}
+fn main() {
+    let d = dot([1.0, 2.0], [3.0, 4.0]);
+}

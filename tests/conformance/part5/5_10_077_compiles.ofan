@@ -1,0 +1,33 @@
+# compiles
+enum AppError { Msg(String) }
+
+impl From<String> on AppError {
+    fn from(e: String) -> AppError { AppError::Msg(e) }
+}
+
+fn second(v: &Vec<i32>) -> Option<i32> {
+    let a = v.get(0)?;
+    let b = v.get(1)?;
+    Some(*a + *b)
+}
+
+fn half(n: i32) -> Checked<i32, String> {
+    if n % 2 == 0 { Ok(n / 2) } else { Err(String::from("odd")) }
+}
+
+fn quarter(n: i32) -> Checked<i32, String> {
+    let h = half(n)?;                 # same error type: nothing is called
+    half(h)
+}
+
+fn run(n: i32) -> Checked<i32, AppError> {
+    let h = half(n)?;                 # `String` converts to `AppError` through `From`
+    Ok(h)
+}
+
+fn main() {
+    let first = fn(v: &Vec<i32>) -> Option<i32> { let a = v.get(0)?; Some(*a) };
+    let e: Vec<i32> = Vec::new();
+    let n = second(&e).unwrap_or(0);
+    print(f"{n}");
+}

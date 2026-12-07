@@ -1,0 +1,9 @@
+# error: `p` is partially moved (`p.name`); it cannot be borrowed as a whole
+struct Person { name: String, age: i32 }
+fn describe(p: &Person) { print(f"{p.age}"); }
+
+fn main() {
+    let p = Person { name = String::from("ana"), age = 30 };
+    let n = p.name;
+    describe(&p);
+}

@@ -1,0 +1,5 @@
+# error: `parse` is not a member of `util`; `util` only sees it from src/main.ofan
+#   help: `parse` is a fn of the root file; write `use parse;`
+# src/main.ofan is the file above
+# src/lexer.ofan
+use util::parse;

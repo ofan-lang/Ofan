@@ -1,0 +1,3 @@
+# error: an untagged `&` in a requirement has no region to name
+#   help: `fn h<r1, C, &r1 C needs Iterable>(c: &r1 C)`
+fn h<C, &C needs Iterable>(c: &C) { }

@@ -1,0 +1,8 @@
+# compiles
+fn main() -> Checked<void, AnyError> {
+    let n = i64::parse("42")?;      # Checked<i64, ParseIntError>
+    let small = u8::try_from(n)?;   # OutOfRange if n > 255
+    let wide = i64::from(small);    # never fails
+    print(wide);
+    Ok(void)
+}

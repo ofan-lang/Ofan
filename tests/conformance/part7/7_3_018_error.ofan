@@ -1,0 +1,11 @@
+# error: `drop` cannot be called as a method
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print("drop"); }
+}
+
+fn main() {
+    let a = Noisy { name = String::from("a") };
+    a.drop();
+}

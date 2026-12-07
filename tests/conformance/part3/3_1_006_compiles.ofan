@@ -1,0 +1,5 @@
+# compiles
+fn double(x: i32) -> i32 {
+    let x = x * 2;                   # hides the parameter; the value uses it
+    x
+}

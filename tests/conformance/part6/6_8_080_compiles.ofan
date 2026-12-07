@@ -1,0 +1,3 @@
+# compiles
+@variance(r1 = covariant)
+pub move struct Name<r1> { text: &r1 str }          # checked: `r1` is covariant

@@ -1,0 +1,6 @@
+# error: a format literal ends on the line where it starts
+#   help: write `\n` for a line break
+fn main() {
+    print(f"x = {x}
+    ");
+}

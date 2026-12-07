@@ -1,0 +1,5 @@
+# error: `5u8` is a number directly followed by `u`; Ofan has no literal suffixes
+#   help: write `let a: u8 = 5;`
+fn main() {
+    let a = 5u8;
+}

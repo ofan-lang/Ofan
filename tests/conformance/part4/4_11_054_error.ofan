@@ -1,0 +1,4 @@
+# error: the associated type `Item` of `Iterator` is not bound
+#   help: `&mut dyn Iterator with Item = i32`
+fn use_it(it: &mut dyn Iterator) {}
+fn main() {}

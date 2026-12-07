@@ -1,0 +1,9 @@
+# error: the `Checked` result of `save` is not used
+#   help: propagate it with `?`, or discard it on purpose with `let _ = save(n);`
+fn save(n: i32) -> Checked<void, String> {
+    if n > 0 { Ok(void) } else { Err(String::from("not positive")) }
+}
+
+fn main() {
+    save(3);
+}

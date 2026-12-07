@@ -1,0 +1,4 @@
+# error: write `void`; `()` is not a type or a value
+fn main() {
+    let u = ();
+}

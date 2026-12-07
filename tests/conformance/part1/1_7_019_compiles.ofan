@@ -1,0 +1,12 @@
+# compiles
+fn main() {
+    let a = 1_000;
+    let b = 0xFF_FF;
+    let c = 0b1010;
+    let d = 6.674e-11;
+    let e = 1.max(2);
+    let r = 0..10;
+    let t = ((1, 2), 3);
+    let f = t.0.1;   # two field accesses, not the number 0.1
+    let x: i8 = - 128;   # the `-` takes part in the fit check
+}

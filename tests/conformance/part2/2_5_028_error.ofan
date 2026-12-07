@@ -1,0 +1,3 @@
+# error: attributes come before `pub`; the order is doc comment, attributes, `pub` or `priv`, `unsafe`, `extern`, `copy` or `move`, then the keyword
+#   help: `@open pub move enum Event`
+pub @open move enum Event { Quit, Key(char) }

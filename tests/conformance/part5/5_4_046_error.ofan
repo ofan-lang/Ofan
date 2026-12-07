@@ -1,0 +1,7 @@
+# error: a struct literal names every field or ends with `..base`; `y` is missing
+#   help: `Point { x = 1, y = 0 }`, or `Point { x = 1, ..other }`
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x = 1 };
+}

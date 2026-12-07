@@ -1,0 +1,7 @@
+# error: `Point { x = 0, y = 0 }` is read as the body of the `if`
+#   help: write the literal in parentheses: `(Point { x = 0, y = 0 })`
+struct Point { x: i32, y: i32 }
+
+fn home() {
+    if Point { x = 0, y = 0 }.x == 0 { print("home"); }
+}

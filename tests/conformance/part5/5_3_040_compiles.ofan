@@ -1,0 +1,12 @@
+# compiles
+fn greet(name: &str) { print(f"hello {name}"); }
+fn bump(n: &mut i32) { *n += 1; }
+
+fn main() {
+    let owned = String::from("ana");
+    greet(&owned);                 # &String converts to &str at an argument
+    let mut count = 0;
+    bump(&mut count);              # the call writes `&mut`
+    bump(&mut count);
+    print(f"{count}");
+}

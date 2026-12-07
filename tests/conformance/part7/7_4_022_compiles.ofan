@@ -1,0 +1,16 @@
+# compiles
+struct Config { text: String, max: usize }
+
+fn load(path: &str, max_text: &str) -> Checked<Config, AnyError> {
+    let text = std::fs::read_to_string(path).context(f"cannot read the config {path}")?;
+    let max = max_text.parse::<usize>().context("<max> must be a number")?;
+    Ok(Config { text = text, max = max })
+}
+
+fn main() -> Checked<void, AnyError> {
+    let cfg = load("app.conf", "ten")?;
+    Ok(void)
+}
+# when app.conf can be read, the program writes:
+# error: <max> must be a number
+# caused by: (the Display of the parse error)

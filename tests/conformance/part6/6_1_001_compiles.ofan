@@ -1,0 +1,9 @@
+# compiles
+struct Vec3 { x: f32, y: f32, z: f32 }
+
+fn main() {
+    let v = Vec3 { x = 1.0, y = 2.0, z = 3.0 };
+    let a = v;                  # Vec3 is Copy: both stay usable
+    let b = v;
+    print(f"{v.x} {a.y} {b.z}");
+}

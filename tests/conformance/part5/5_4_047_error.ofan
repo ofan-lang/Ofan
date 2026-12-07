@@ -1,0 +1,5 @@
+# error: no one-element tuples
+#   help: use the plain value, or a struct
+fn main() {
+    let w = (5,);
+}

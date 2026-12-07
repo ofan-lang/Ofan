@@ -1,0 +1,9 @@
+# compiles
+struct Point { x: i32, y: i32 }
+
+fn norm1(p: Point) -> i32 { p.x + p.y }
+
+fn home() {
+    if norm1(Point { x = 0, y = 0 }) == 0 { print("home"); }
+    if (Point { x = 1, y = 1 }).x == 1 { print("one"); }
+}

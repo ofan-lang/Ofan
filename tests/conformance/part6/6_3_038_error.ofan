@@ -1,0 +1,10 @@
+# error: the receiver of `Item::label` is inferred, so it cannot be used as a value
+#   help: pass the closure `fn(it) { it.label() }`
+struct Item { name: String }
+impl Item {
+    fn label(self) -> String { self.name.clone() }
+}
+
+fn main() {
+    let f = Item::label;
+}

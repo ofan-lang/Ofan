@@ -1,0 +1,11 @@
+# compiles
+fn adder(n: i32) -> needs Fn<fn(i32) -> i32> { copy fn(x) { x + n } }
+
+fn squares(n: u32) -> needs Iterator with Item = u32 {
+    (0..n).map(fn(i) { i * i })
+}
+
+fn main() {
+    let add3 = adder(3);
+    let y = add3(4);
+}

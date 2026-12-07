@@ -1,0 +1,6 @@
+# error: this pattern can fail, and a `let` needs a pattern that always matches
+#   help: use `if let Some(x) = opt { ... }` or `match opt { ... }`
+fn main() {
+    let opt = Some(1);
+    let Some(x) = opt;
+}

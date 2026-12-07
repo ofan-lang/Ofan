@@ -1,0 +1,6 @@
+# compiles
+fn main() {
+    let s = "año";
+    for ch in s.chars() { print(ch); }
+    let t = &s[0..1];           # "a"
+}

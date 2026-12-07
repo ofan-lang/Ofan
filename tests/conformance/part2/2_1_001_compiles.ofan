@@ -1,0 +1,14 @@
+# compiles
+fn run(n: i32, flag: bool) {
+    const LIMIT: i32 = 10;
+    let mut total = 0;
+    for i in 0..n { total += i; }          # block-like and void: no `;`
+    if total > LIMIT { print("big"); }
+    match flag {
+        true => { print("on"); },
+        false => print("off"),
+    }
+    let kind = if flag { 1 } else { 2 };   # a `let` ends with `;`
+    if flag { 1 } else { 2 };              # type i32, not last: needs `;`
+    print(f"{kind}");
+}

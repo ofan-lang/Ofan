@@ -1,0 +1,15 @@
+# error: `uart` is destroyed before `g`, and the drop of `g` uses `port`
+#   help: declare `uart` before `g`
+struct Uart { id: u32 }
+impl Uart { fn new() -> Uart { Uart { id = 0 } } }
+
+struct Guard<r1> { port: &r1 mut Uart }
+impl<r1> Drop on Guard<r1> {
+    fn drop(mut self) { self.port.id = 0; }
+}
+
+fn main() {
+    let g;
+    let mut uart = Uart::new();
+    g = Guard { port = &mut uart };
+}

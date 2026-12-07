@@ -1,0 +1,6 @@
+# error: `hi` is a `u8`, and a shift of 8 or more does not fit its 8 bits
+#   help: widen first: `(hi as u16) << 8`
+fn main() {
+    let hi: u8 = 1;
+    let w = hi << 8;
+}

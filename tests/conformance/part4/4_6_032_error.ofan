@@ -1,0 +1,7 @@
+# error: `?` on an `Option` in a function that returns `Checked`
+#   help: `o.ok_or(err)?`
+fn need(o: Option<i32>) -> Checked<i32, AnyError> {
+    let v = o?;
+    Ok(v)
+}
+fn main() {}

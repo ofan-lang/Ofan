@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let doc = `
+    ##
+    ##
+    `;   # inside a raw string, `##` is text, not a comment marker
+}

@@ -1,0 +1,6 @@
+# error: `rows` is the name of the enclosing label
+#   help: choose another name for the variable
+fn main() {
+    let grid: Vec<i32> = Vec::new();
+    rows: for r in grid { let rows = 2; }
+}

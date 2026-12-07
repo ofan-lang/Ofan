@@ -1,0 +1,7 @@
+# error: `Countdown` would be Copy, and a copied iterator repeats its position
+#   help: `move struct Countdown { n: u32 }`
+struct Countdown { n: u32 }
+impl Iterator on Countdown with Item = u32 {
+    fn next(mut self) -> Option<u32> { None }
+}
+fn main() {}

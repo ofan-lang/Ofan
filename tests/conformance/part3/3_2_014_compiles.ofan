@@ -1,0 +1,6 @@
+# compiles
+fn first_word(s: &str) -> &str { s }         # level 1: one source, no tag
+
+fn longer<r1>(a: &r1 str, b: &r1 str) -> &r1 str {    # level 2: a declared tag
+    if a.len() >= b.len() { a } else { b }
+}

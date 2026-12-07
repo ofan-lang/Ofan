@@ -1,0 +1,8 @@
+# error: this `match` does not cover every `i32`: a guard covers nothing
+#   help: add an arm `_ => ...`
+fn sign(n: i32) -> i32 {
+    match n {
+        x if x > 0 => 1,
+        x if x <= 0 => 2,
+    }
+}

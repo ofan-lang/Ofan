@@ -1,0 +1,9 @@
+# compiles
+fn main() {
+    let parts: Vec<&str> = "a,b".split(',').collect();
+    assert_eq(parts.len(), 2);                 # 2 is typed usize from the left side
+    assert_eq(parts[0], "a");
+    let name = String::from("Ana");
+    assert_eq(name, "Ana");                    # String compared with str; name is not moved
+    assert_msg(name.len() == 3, f"name was {name}");
+}

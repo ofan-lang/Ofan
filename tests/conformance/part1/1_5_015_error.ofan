@@ -1,0 +1,2 @@
+# error: `alias` renames types; `use ... as` renames imports
+alias f = math::sqrt;

@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let mut v = Vec::new();    # Vec<_>
+    v.push(3);                 # the element type is still open
+    let b: u8 = v[0];          # fixes it: Vec<u8>
+    print(f"{b}");
+}

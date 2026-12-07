@@ -1,0 +1,8 @@
+# compiles
+fn byte_kind(b: u8) -> i32 {
+    match b { 0..=127 => 0, 128..=255 => 1 }     # the ranges cover every `u8`
+}
+
+fn main() {
+    print(byte_kind(200));
+}

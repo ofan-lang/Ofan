@@ -1,0 +1,16 @@
+# compiles
+fn make_adder(n: i32) -> Box<dyn Fn<fn(i32) -> i32>> {
+    Box::new(copy fn(x) x + n)               # without `copy` the closure would borrow `n`
+}
+
+fn apply_twice<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(f(x)) }
+
+fn consume(v: Vec<i32>) {}
+
+fn main() {
+    let r = apply_twice(fn(x) x * 2, 5);     # 20
+    let data: Vec<i32> = Vec::new();
+    let job = fn() consume(data);            # moves `data`: a `FnOnce`
+    job();                                   # consumes the closure
+    print(r);
+}

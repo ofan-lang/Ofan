@@ -1,0 +1,6 @@
+# error: `?` on an `Option` in a function that returns `Checked`
+#   help: `v.get(0).ok_or(String::from("empty"))?`
+fn head(v: &Vec<i32>) -> Checked<i32, String> {
+    let a = v.get(0)?;
+    Ok(*a)
+}

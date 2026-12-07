@@ -1,0 +1,12 @@
+# compiles
+struct Pair<T> { a: T, b: T }
+
+impl<T> Pair<T> {
+    fn bigger<T needs Ord>(self) -> bool {      # `T` is the impl's parameter: a requirement for this method
+        self.a > self.b
+    }
+}
+
+trait Stats needs Iterator {
+    fn top<Self::Item needs Ord + Clone>(move self, n: usize) -> Vec<Self::Item>;
+}

@@ -1,0 +1,17 @@
+# compiles
+struct Vec2<T> { x: T, y: T }
+
+impl<T> Vec2<T> {
+    fn new(x: T, y: T) -> Self { Vec2 { x, y } }
+}
+
+impl Vec2<f32> {
+    fn length_squared(self) -> f32 { self.x * self.x + self.y * self.y }
+}
+
+struct Wrapper<T> { value: T }
+trait Bigger { fn bigger_than(self, other: &Self) -> bool; }
+
+impl<T needs Ord> Bigger on Wrapper<T> {
+    fn bigger_than(self, other: &Self) -> bool { self.value > other.value }
+}

@@ -1,0 +1,9 @@
+# error: `&` and `==` together need parentheses
+#   Ofan and Go read `(x & MASK) == 0`; C reads `x & (MASK == 0)`
+#   help: `(x & MASK) == 0`, or `x & (MASK == 0)`
+const MASK: u32 = 0x0F;
+
+fn main() {
+    let x: u32 = 32;
+    if x & MASK == 0 { print("aligned"); }
+}

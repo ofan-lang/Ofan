@@ -1,0 +1,9 @@
+# compiles
+struct Body { pos: i32, vel: i32 }
+
+fn main() {
+    let mut b = Body { pos = 0, vel = 1 };
+    let p = &mut b.pos;         # different field paths: disjoint
+    let v = &mut b.vel;
+    *p += *v;
+}

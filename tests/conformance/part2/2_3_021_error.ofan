@@ -1,0 +1,2 @@
+# error: `str` is a built-in type and cannot be declared
+struct str {}

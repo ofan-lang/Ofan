@@ -1,0 +1,8 @@
+# compiles
+fn main() {
+    let mut v = Vec::new();
+    v.push(1);
+    let first = &v[0];
+    print(f"{first}");          # last use of `first`
+    v.push(2);                  # fine: the borrow is over
+}

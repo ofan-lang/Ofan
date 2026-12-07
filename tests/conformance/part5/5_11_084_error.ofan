@@ -1,0 +1,7 @@
+# error: a format hole holds no comparison
+#   help: `let same = a == b;` before the literal, and `{same}`
+fn main() {
+    let a = 1;
+    let b = 2;
+    print(f"{a == b}");
+}

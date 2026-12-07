@@ -1,0 +1,5 @@
+# error: `+` cannot continue a statement that ended at `}`
+#   help: write `(if flag { 1 } else { 2 }) + 3`, or bind the `if` with `let`
+fn pick(flag: bool) -> i32 {
+    if flag { 1 } else { 2 } + 3
+}

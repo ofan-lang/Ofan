@@ -1,0 +1,5 @@
+# error: `n` is not mutable, so it cannot be assigned
+fn main() {
+    let n = 1;
+    n = 2;
+}

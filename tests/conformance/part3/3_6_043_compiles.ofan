@@ -1,0 +1,4 @@
+# compiles
+fn show_all<r1, C, &r1 C needs Iterable with (Item needs Display)>(c: &r1 C) {
+    for x in c { print(f"{x}"); }
+}

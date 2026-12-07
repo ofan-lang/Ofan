@@ -1,0 +1,12 @@
+# compiles
+struct Name { text: String }
+derive Clone on Name;
+
+fn main() {
+    let n = Name { text = String::from("ana") };
+    let m = n.clone();                  # a deep copy: two independent Names
+    let k = 5;
+    let r = &k;
+    let j = copy *r;                    # copies the i32
+    print(f"{m.text} {n.text} {j}");
+}

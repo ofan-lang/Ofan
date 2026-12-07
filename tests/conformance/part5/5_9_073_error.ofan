@@ -1,0 +1,5 @@
+# error: a closure without braces cannot be an operand
+#   help: `let f = fn(x: i32) x + 1;`
+fn main() {
+    let f = &fn(x: i32) x + 1;
+}

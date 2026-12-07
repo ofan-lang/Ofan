@@ -1,0 +1,5 @@
+# error: this `match` does not cover every `usize`; ranges never cover `usize`
+#   help: add an arm `_ => ...`
+fn digits(n: usize) -> i32 {
+    match n { 0..=9 => 1, 10.. => 2 }
+}

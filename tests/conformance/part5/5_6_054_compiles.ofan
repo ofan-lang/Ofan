@@ -1,0 +1,20 @@
+# compiles
+struct Countdown { n: i32 }
+
+impl Iterator on Countdown with Item = i32 {
+    fn next(mut self) -> Option<Self::Item> {
+        if self.n > 0 { self.n -= 1; Some(self.n + 1) } else { None }
+    }
+}
+
+fn main() {
+    let c = Countdown { n = 3 };
+    for i in c { print(f"{i}"); }                       # 3, 2, 1
+
+    let mut scores: Vec<i32> = Vec::new();
+    scores.push(10);
+    for x in &mut scores { *x += 1; }                   # x: &mut i32
+    for x in &scores { print(f"{x}"); }                 # x: &i32
+    for (i, x) in scores.iter().enumerate() { print(f"{i}: {x}"); }
+    for x in scores { print(f"{x}"); }                  # consumes `scores`
+}

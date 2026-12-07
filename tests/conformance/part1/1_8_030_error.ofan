@@ -1,0 +1,4 @@
+# error: a `char` literal holds exactly one character
+fn main() {
+    let c = 'ab';
+}

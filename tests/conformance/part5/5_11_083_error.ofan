@@ -1,0 +1,8 @@
+# error: the value of the hole `{name.to_uppercase()}` is dropped at the end of its statement, and `label` is used after it
+#   help: `let upper = name.to_uppercase();` before the literal, and `{upper}`
+fn main() {
+    let name = "ana";
+    let label;
+    label = f"{name.to_uppercase()}";
+    print(label);
+}

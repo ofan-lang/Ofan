@@ -1,0 +1,13 @@
+# compiles
+struct ParseFailure { code: i32 }
+
+alias Meters = f64;
+alias Grid = [16 of [16 of u8]];
+alias Pair<T> = (T, T);
+alias Result<T> = Checked<T, ParseFailure>;
+
+fn origin() -> Pair<Meters> { (0.0, 0.0) }
+
+fn check(n: i32) -> Result<i32> {
+    if n > 0 { Result::Ok(n) } else { Result::Err(ParseFailure { code = n }) }
+}

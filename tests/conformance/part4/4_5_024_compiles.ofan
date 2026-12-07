@@ -1,0 +1,13 @@
+# compiles
+fn bump(n: &mut i32) { *n += 1; }
+
+fn main() {
+    let x = 5;
+    let r = &x;
+    let y = *r + 1;
+    let mut c = 0;
+    bump(&mut c);
+    bump(&mut c);                  # c is 2
+    let b = Box::new(5);
+    let p = &x as *i32;            # a raw pointer: making it is safe
+}

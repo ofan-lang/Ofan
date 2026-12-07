@@ -1,0 +1,13 @@
+# compiles
+fn die(msg: &str) -> never {
+    panic(msg)
+}
+
+fn main() {
+    let opt: Option<i32> = Some(3);
+    let n: i32 = match opt {
+        Some(n) => n,
+        None => return,            # `return` has type never
+    };
+    let m: i32 = if n > 0 { n } else { die("not positive") };
+}

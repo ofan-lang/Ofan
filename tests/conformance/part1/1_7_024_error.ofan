@@ -1,0 +1,5 @@
+# error: `1.` is not a float literal
+#   help: `1.0`
+fn main() {
+    let a = 1.;
+}

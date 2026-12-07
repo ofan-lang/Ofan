@@ -1,0 +1,26 @@
+# compiles
+struct Point { x: i32, y: i32 }
+derive Equal, Clone, Debug on Point;
+
+struct Pair<T> { a: T, b: T }
+derive Equal, Debug on Pair<T>;              # `T` needs `Equal` and `Debug`
+
+struct Stats { hits: u32, misses: u32, ratio: f32 }
+derive Default on Stats;
+
+enum Mode {
+    @default
+    Normal,
+    Fast,
+    Safe,
+}
+derive Default on Mode;
+
+enum Op { Load = 0x10, Store }
+derive TryFrom on Op;
+
+fn main() {
+    let mut s = Stats::default();
+    s.hits += 1;
+    print(f"{s.hits}");
+}

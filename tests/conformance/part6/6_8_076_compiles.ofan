@@ -1,0 +1,15 @@
+# compiles
+fn longest<r1>(a: &r1 str, b: &r1 str) -> &r1 str { if a.len() > b.len() { a } else { b } }
+
+struct Name<r1> { text: &r1 str }                   # covariant in r1: it is only read
+
+fn older<r1>(a: Name<r1>, b: Name<r1>) -> Name<r1> { a }
+
+struct Holder<r1, T> { slot: &r1 mut T }            # r1 covariant, T invariant: `T` is behind `&mut`
+
+fn main() {
+    let name = String::from("ana");
+    print(longest("hola", name.as_str()));          # the &static str shortens to the region of `name`
+    let o = older(Name { text = "root" }, Name { text = name.as_str() });
+    print(o.text);
+}

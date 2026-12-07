@@ -1,0 +1,5 @@
+# error: cannot add `i32` to `&i32`
+#   help: `*n + 1`
+fn bump(n: &i32) -> i32 {
+    n + 1
+}

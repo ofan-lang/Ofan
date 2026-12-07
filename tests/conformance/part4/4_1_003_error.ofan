@@ -1,0 +1,7 @@
+# error: the type of `n` is not known at `+`
+#   help: `let n: i32 = s.parse().unwrap();`
+fn main() {
+    let s = "41";
+    let n = s.parse().unwrap();
+    let m: i32 = n + 1;
+}

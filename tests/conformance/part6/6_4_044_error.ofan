@@ -1,0 +1,4 @@
+# error: `app_name` returns a borrow, but it has no input to borrow from
+#   help: return an owned `String`
+#   help: or `&static str` if it is always a literal
+fn app_name() -> &str { "ofan" }

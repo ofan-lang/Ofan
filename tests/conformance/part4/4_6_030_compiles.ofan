@@ -1,0 +1,8 @@
+# compiles
+fn check(n: i32) -> Checked<void, String> {
+    if n < 0 { return Err(String::from("negative")); }
+    Ok(void)
+}
+fn main() {
+    let r = check(5);
+}

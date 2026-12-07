@@ -1,0 +1,5 @@
+# error: `x = 5` assigns and has type `void`, and a condition needs a `bool`
+#   help: `x == 5` compares
+fn check(mut x: i32) {
+    if x = 5 { print("five"); }
+}

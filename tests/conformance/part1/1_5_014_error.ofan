@@ -1,0 +1,3 @@
+# error: `import` where an item starts
+#   help: use `use`
+import math;

@@ -1,0 +1,5 @@
+# error: the type of `x` is not known here
+#   help: write it, or give the binding a type: `fn(x: i32) x + 1`
+fn main() {
+    let f = fn(x) x + 1;
+}

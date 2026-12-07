@@ -1,0 +1,18 @@
+# compiles
+struct Counter { n: i32 }
+
+impl Counter {
+    fn get(self) -> i32 { self.n }            # reads: `self`
+    fn bump(self) { self.n += 1; }            # writes: inferred as `mut self`
+    fn reset(mut self) { self.n = 0; }        # written `mut self`
+    fn finish(move self) -> i32 { self.n }    # consumes the counter
+}
+
+fn main() {
+    let mut c = Counter { n = 0 };
+    c.bump();
+    c.reset();
+    let n = c.get();
+    let m = c.finish();
+    print(f"{n} {m}");
+}

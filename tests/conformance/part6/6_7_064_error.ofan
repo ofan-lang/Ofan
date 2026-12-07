@@ -1,0 +1,4 @@
+# error: a field names its regions
+#   help: `p: Parser<r1>`
+struct Parser<r1> { src: &r1 str, pos: usize }
+struct Doc<r1> { p: Parser<..> }

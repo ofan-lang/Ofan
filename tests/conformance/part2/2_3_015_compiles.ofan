@@ -1,0 +1,12 @@
+# compiles
+# src/lexer.ofan
+struct Token { kind: u8 }
+fn tokenize(text: &str) -> Token { Token { kind = text.len() as u8 } }
+
+# src/main.ofan
+use lexer::(Token, tokenize);
+
+fn main() {
+    let t: Token = tokenize("abc");
+    print(f"{t.kind}");
+}

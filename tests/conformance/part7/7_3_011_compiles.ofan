@@ -1,0 +1,23 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+struct Pair { first: Noisy, second: Noisy }
+
+impl Drop on Pair {
+    fn drop(mut self) { print("drop pair"); }
+}
+
+fn make(name: &str) -> Noisy {
+    Noisy { name = String::from(name) }
+}
+
+fn main() {
+    let p = Pair { first = make("first"), second = make("second") };
+}
+# drop pair
+# drop first
+# drop second

@@ -1,0 +1,5 @@
+# error: raw strings are written between backticks
+#   help: write `` `C:\tools` ``
+fn main() {
+    let p = r"C:\tools";
+}

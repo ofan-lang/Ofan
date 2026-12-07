@@ -1,0 +1,8 @@
+# compiles
+# warning: this copies 1024 scalars without a mark
+#   help: `copy grid` to keep the copy, `&grid` to borrow, or `move struct` on the type that holds it
+fn main() {
+    let grid: [1024 of u8] = [1024 of 0];
+    let g2 = grid;
+    print(f"{grid.len()} {g2.len()}");
+}

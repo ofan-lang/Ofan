@@ -1,0 +1,21 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+fn make(name: &str) -> Noisy {
+    Noisy { name = String::from(name) }
+}
+
+fn maybe(flag: bool) {
+    let a = make("a");
+    if flag { drop(a); }
+    print("end of maybe");
+}
+
+fn main() {
+    maybe(true);       # drop a, end of maybe
+    maybe(false);      # end of maybe, drop a
+}

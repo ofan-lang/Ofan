@@ -1,0 +1,5 @@
+# error: whitespace before the expression of a hole
+#   help: write `{x}`
+fn main() {
+    print(f"{ x}");
+}

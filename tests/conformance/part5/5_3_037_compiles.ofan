@@ -1,0 +1,11 @@
+# compiles
+struct Person { name: String, age: i32 }
+
+fn main() {
+    let p = Person { name = String::from("ana"), age = 30 };
+    let t = ((1, 2), 3);
+    let inner = t.0.1;             # 2: the second element of the first element
+    let a = p.age;                 # copies
+    let n = p.name;                # moves `p.name`; `p.age` stays usable
+    print(f"{inner} {a} {p.age}");
+}

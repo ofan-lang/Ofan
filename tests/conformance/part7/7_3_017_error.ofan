@@ -1,0 +1,11 @@
+# error: cannot move the field `a.name` out of `Noisy`, which implements `Drop`
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print("drop"); }
+}
+
+fn main() {
+    let a = Noisy { name = String::from("a") };
+    let n = a.name;
+}

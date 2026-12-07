@@ -1,0 +1,8 @@
+# error: the type of `users[0]` is not known at this point
+#   help: write the element type: `let users: Vec<User> = Vec::new();`
+struct User { age: i32 }
+
+fn main() {
+    let users = Vec::new();
+    let age = users[0].age;
+}

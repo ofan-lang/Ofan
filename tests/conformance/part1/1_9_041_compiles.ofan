@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let ok = true;
+    let r: Checked<void, String> = Ok(void);
+    let a = [1, 2, 3];
+    let z = [16 of 0];
+}

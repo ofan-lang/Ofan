@@ -1,0 +1,24 @@
+# compiles
+fn parse(s: &str) -> i32 { s.len() as i32 }
+
+mod util {
+    fn trimmed(s: &str) -> i32 { parse(s) }      # the `parse` of the enclosing module
+}
+
+mod fake {
+    fn parse(s: &str) -> i32 { s.len() as i32 + 1 }   # hides the outer `parse` inside `fake`
+    fn seven() -> i32 { parse("seven") }         # the inner one
+}
+
+@target(test)
+mod tests {
+    @test
+    fn counts() {
+        if parse("21") != 2 { panic("parse is wrong"); }
+    }
+}
+
+fn main() {
+    let n = util::trimmed("abc");
+    print(f"{n}");
+}

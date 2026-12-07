@@ -1,0 +1,5 @@
+# error: a `let` without a value binds one name
+#   help: `let a; let b;`
+fn pair() {
+    let (a, b);
+}

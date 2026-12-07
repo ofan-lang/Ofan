@@ -1,0 +1,7 @@
+# error: `zeros<16>()` is not valid: generic arguments in an expression are written `::<...>`, because `<` is also the comparison
+#   help: `zeros::<16>()`
+fn zeros<N>() -> [N of u8] { [N of 0] }
+
+fn main() {
+    let z = zeros<16>();
+}

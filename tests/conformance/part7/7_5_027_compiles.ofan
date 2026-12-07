@@ -1,0 +1,7 @@
+# compiles
+use std::process::exit;
+
+fn main() {
+    print("usage: tool <file>");
+    exit(2);               # the exit code is 2; "usage" is flushed
+}

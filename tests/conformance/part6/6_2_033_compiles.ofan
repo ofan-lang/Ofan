@@ -1,0 +1,17 @@
+# compiles
+# warning: `return` leaves the closure given to `write`, not `mark`
+#   help: to leave `mark`, return a `bool` from `write` and test it after the call
+#   help: to leave only the closure, write `if !nd.visited { nd.visited = true; }`
+use std::rc::Rc;
+use std::cell::RefCell;
+
+struct Node { visited: bool }
+alias Link = Rc<RefCell<Node>>;
+
+fn mark(n: &Link) {
+    n.write(fn(nd) {
+        if nd.visited { return; }
+        nd.visited = true;
+    });
+    print("marked");
+}

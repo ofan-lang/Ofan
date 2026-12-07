@@ -1,0 +1,9 @@
+# error: `v` is borrowed with `&mut` twice, and `a` is used again on line 7
+fn main() {
+    let mut v = Vec::new();
+    v.push(1);
+    v.push(2);
+    let a = &mut v[0];
+    let b = &mut v[1];          # an index borrows the whole value
+    *a += *b;
+}

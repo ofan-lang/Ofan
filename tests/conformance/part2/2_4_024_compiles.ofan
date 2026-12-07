@@ -1,0 +1,15 @@
+# compiles
+# src/lib.ofan, root of the package lexkit
+pub use lexer::(Token, width);    # lexkit::Token and lexkit::width
+pub use ast;                      # the file module src/ast.ofan is exported
+
+# src/lexer.ofan: not exported
+pub copy struct Token { pub kind: u8, pos: u32 }
+pub fn width(t: &Token) -> u32 { t.pos + 1 }
+
+# src/ast.ofan
+pub use ast::visit;               # its submodule src/ast/visit.ofan is exported
+pub move struct Node { pub kind: u8 }
+
+# src/ast/visit.ofan
+pub fn walk(kind: u8) -> u8 { kind }

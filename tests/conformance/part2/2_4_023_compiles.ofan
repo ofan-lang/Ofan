@@ -1,0 +1,6 @@
+# compiles
+# src/lexer.ofan
+pub copy struct Token { pub kind: u8, pos: u32 }   # exported; `pos` is seen inside the package only
+pub fn width(t: &Token) -> u32 { t.pos + 1 }       # exported
+fn is_space(c: char) -> bool { c == ' ' }          # the whole package
+priv fn skip(n: usize) -> usize { n + 1 }          # `lexer` and its submodules only

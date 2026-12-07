@@ -1,0 +1,3 @@
+# error: a lifetime `'a` is not valid; regions are named without a quote
+#   help: `<r1>` with `&r1 T`
+fn f<'a>(x: &'a str) { }

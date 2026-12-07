@@ -1,0 +1,6 @@
+# error: closures are written `fn(params) body`
+#   help: `xs.iter().map(fn(x) x * 2)`
+fn main() {
+    let xs: Vec<i32> = Vec::new();
+    let g = xs.iter().map(|x| x * 2);
+}

@@ -1,0 +1,4 @@
+# compiles
+fn main() {
+    print("hello");
+}

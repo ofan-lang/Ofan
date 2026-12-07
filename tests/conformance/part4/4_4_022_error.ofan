@@ -1,0 +1,7 @@
+# error: a `str` is not indexed by position
+#   help: `s.as_bytes()[i]` for a byte, or `s.chars().nth(i)` for a character
+fn main() {
+    let s = "año";
+    let n = s.len();            # 4 bytes
+    let c = s[1];
+}

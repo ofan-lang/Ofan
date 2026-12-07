@@ -1,0 +1,4 @@
+# error: a backtick cannot appear inside a raw string
+fn main() {
+    let s = `a`b`;
+}

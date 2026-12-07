@@ -1,0 +1,29 @@
+# compiles
+trait Shape {
+    fn area(self) -> f64;
+    fn scaled(self, k: f64) -> Self;      # exists, but cannot be called through dyn
+}
+struct Circle { r: f64 }
+struct Square { side: f64 }
+impl Shape on Circle {
+    fn area(self) -> f64 { 3.14 * self.r * self.r }
+    fn scaled(self, k: f64) -> Circle { Circle { r = self.r * k } }
+}
+impl Shape on Square {
+    fn area(self) -> f64 { self.side * self.side }
+    fn scaled(self, k: f64) -> Square { Square { side = self.side * k } }
+}
+
+fn total(shapes: &[Box<dyn Shape>]) -> f64 {
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < shapes.len() { sum += shapes[i].area(); i += 1; }
+    sum
+}
+
+fn main() {
+    let mut shapes: Vec<Box<dyn Shape>> = Vec::new();
+    shapes.push(Box::new(Circle { r = 1.0 }));     # Box<Circle> becomes Box<dyn Shape>
+    shapes.push(Box::new(Square { side = 2.0 }));
+    print(total(&shapes));
+}

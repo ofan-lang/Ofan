@@ -1,0 +1,13 @@
+# compiles
+fn main() {
+    let big = 4_000_000_000 as u32;     # a u32 literal
+    let p = (10 as i64).pow(9);         # an i64 literal: no i32 overflow
+    let f = 3 as f64;                   # converts from its default type i32
+    let wide: i32 = 300;
+    let low = wide as u8;               # 44: the low bits
+    let t = -1.5 as i32;                # -1: rounds toward zero
+    let flag = true as i32;             # 1
+    let code = 'a' as u32;              # 97
+    let b: u8 = 97;
+    let c = b as char;                  # 'a'
+}

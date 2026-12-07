@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let base = 10;
+    let a = copy fn(x: i32) { x + base };    # `base` stays usable
+    let b = copy fn(x: i32) { x * base };
+    print(f"{a(1)} {b(2)} {base}");
+}

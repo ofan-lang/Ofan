@@ -1,0 +1,5 @@
+# error: the result type of this closure is not known at `?`
+#   help: write it: `fn(v: &Vec<i32>) -> Option<i32> { ... }`
+fn main() {
+    let f = fn(v: &Vec<i32>) { let a = v.get(0)?; Some(*a) };
+}

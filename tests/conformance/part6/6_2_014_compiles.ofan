@@ -1,0 +1,9 @@
+# compiles
+fn add_one(n: &mut i32) { *n += 1; }
+fn show(n: &i32) { print(f"{*n}"); }
+
+fn main() {
+    let mut count = 0;
+    add_one(&mut count);
+    show(&count);
+}

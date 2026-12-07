@@ -1,0 +1,13 @@
+# compiles
+enum AppError { Missing, Bad(i64) }
+
+derive Debug on AppError;
+
+fn run() -> Checked<void, AppError> {
+    Err(AppError::Bad(3))
+}
+
+fn main() -> Checked<void, AppError> {
+    run()
+}
+# error: AppError::Bad(3)       (exit code 1; AppError has no Error impl, so Debug is used)

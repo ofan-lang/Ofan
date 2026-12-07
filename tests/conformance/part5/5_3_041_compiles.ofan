@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let mut v: Vec<usize> = Vec::new();
+    v.push(v.len());              # the argument reads `v`, which is reserved for `push`
+    v.push(v.len());
+    print(f"{v.len()}");
+}

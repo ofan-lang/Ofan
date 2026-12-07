@@ -1,0 +1,5 @@
+# error: a field that holds a reference must say how long the reference lives
+#   help: `name: String` if `User` owns its text
+#   help: `name: &static str` if every name is a literal
+#   help: if `User` borrows text that lives elsewhere, the struct needs a declared region (Level 2, see 6.7)
+struct User { name: &str, age: u32 }

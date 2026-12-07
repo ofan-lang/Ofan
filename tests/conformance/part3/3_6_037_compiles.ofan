@@ -1,0 +1,10 @@
+# compiles
+fn total<I needs Iterator with Item = i32>(it: I) -> i32 {
+    let mut s = 0;
+    for x in it { s += x; }
+    s
+}
+
+fn show_each<I needs Iterator with (Item needs Display)>(it: I) {
+    for x in it { print(f"{x}"); }
+}

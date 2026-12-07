@@ -1,0 +1,5 @@
+# error: index 5 is out of range for an array of 3 elements
+fn main() {
+    let a = [10, 20, 30];
+    let x = a[5];
+}

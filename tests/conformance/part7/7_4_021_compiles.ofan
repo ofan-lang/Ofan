@@ -1,0 +1,23 @@
+# compiles
+use std::error::Error;
+use std::fmt::Formatter;
+
+enum ConfigError { Missing, Bad(i64) }
+
+derive Debug on ConfigError;
+
+impl Display on ConfigError {
+    fn fmt(self, f: &mut Formatter) {
+        match self {
+            ConfigError::Missing => f.write_str("config is missing"),
+            ConfigError::Bad(n) => f.write(f"bad value {n}"),
+        }
+    }
+}
+
+impl Error on ConfigError {}
+
+fn main() {
+    let e = ConfigError::Bad(3);
+    print(f"{e}");
+}

@@ -1,0 +1,10 @@
+# compiles
+struct Point { x: f32, y: f32 }
+
+fn main() {
+    let x = 1.0;
+    let y = 2.0;
+    let p = Point { x, y };
+    let q = Point { x = 0.0, ..p };
+    print(f"{p.x} {q.x} {q.y}");
+}

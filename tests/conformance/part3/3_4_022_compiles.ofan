@@ -1,0 +1,7 @@
+# compiles
+struct Point { x: f32, y: f32 }
+struct Marker {}
+copy struct Rgb { r: u8, g: u8, b: u8 }
+move struct Job { id: u32, retries: u8 }
+struct Pair<T> { first: T, second: T }
+pub copy struct Token { pub kind: u8, pos: u32 }     # `pos` is seen inside the package only

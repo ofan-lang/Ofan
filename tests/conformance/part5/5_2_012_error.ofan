@@ -1,0 +1,7 @@
+# error: `<<` and `-` together need parentheses
+#   Ofan, C and Rust read `1 << (k - 1)`; Go and Swift read `(1 << k) - 1`
+#   help: `1 << (k - 1)`, or `(1 << k) - 1`
+fn main() {
+    let k: u32 = 3;
+    let n = 1 << k - 1;
+}

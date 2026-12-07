@@ -1,0 +1,3 @@
+# error: `200 + 100` does not fit `u8`
+#   help: `200 +% 100` wraps, `200 +| 100` saturates
+const TOTAL: u8 = 200 + 100;

@@ -1,0 +1,5 @@
+# error: expected `i64`, found `i32`: `10` is `i32` because a method is called on it
+#   help: `(10 as i64).pow(9) + 7`
+fn main() {
+    let modulus: i64 = 10.pow(9) + 7;
+}

@@ -1,0 +1,6 @@
+# error: a string literal ends on the line where it starts
+#   help: write `\n` for a line break, or use a raw string between backticks
+fn main() {
+    let s = "first
+    second";
+}

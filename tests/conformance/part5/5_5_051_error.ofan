@@ -1,0 +1,5 @@
+# error: `break` carries no value
+#   help: declare `let mut result = 0;` before the loop, assign `result = 5;` and then `break;`
+fn main() {
+    let result = loop { break 5; };
+}

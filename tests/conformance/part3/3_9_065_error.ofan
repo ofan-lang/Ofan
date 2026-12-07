@@ -1,0 +1,4 @@
+# error: a derive names the type with its own parameters
+#   help: `derive Equal on Pair<T>;`
+struct Pair<T> { a: T, b: T }
+derive Equal on Pair<i32>;

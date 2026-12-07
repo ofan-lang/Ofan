@@ -1,0 +1,12 @@
+# compiles
+fn find_even(a: i32, b: i32) -> Option<i32> {
+    if a % 2 == 0 { Some(a) } else if b % 2 == 0 { Some(b) } else { None }
+}
+
+fn main() {
+    let r = find_even(3, 4);
+    match r {
+        Some(n) => print(f"found {n}"),
+        None => print("none"),
+    }
+}

@@ -1,0 +1,10 @@
+# error: `p` was moved into the closure, which moves `p.name` (a move takes the whole variable)
+#   help: `let name = p.name;` before the closure, and `send(name)` inside
+struct Person { name: String, age: u32 }
+fn send(s: String) { print(s); }
+
+fn main() {
+    let p = Person { name = String::from("ana"), age = 30 };
+    let send_name = fn() { send(p.name) };
+    print(f"{p.age}");
+}

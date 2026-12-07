@@ -1,0 +1,9 @@
+# compiles
+fn main() {
+    let a = [10, 20, 30];
+    let first = a[0];
+    let i: u8 = 2;
+    let last = a[i];                 # any integer type
+    let mid = &a[1..3];              # a slice: &[i32]
+    let n = mid.len();               # 2
+}

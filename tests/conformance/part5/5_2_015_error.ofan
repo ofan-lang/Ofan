@@ -1,0 +1,8 @@
+# error: a cast next to `+` needs parentheses
+#   Ofan and Rust read `sum + (extra as i64)`; Swift reads `(sum + extra) as i64`
+#   help: `sum + (extra as i64)`, or `(sum + extra) as i64`
+fn main() {
+    let sum: i64 = 1;
+    let extra: i32 = 2;
+    let total = sum + extra as i64;
+}

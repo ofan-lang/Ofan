@@ -1,0 +1,14 @@
+# error: `find` returns a borrow, and it may come from `users` or from `name`
+#   why: Ofan decides from the signature alone, and a `&str` input could be the source of a `&User`
+#   help: return the position instead: `-> Option<usize>`
+#   help: or make `find` a method of a struct that holds the users: a method's result borrows from `self`
+#   help: or return a copy: `-> Option<User>` with `.map(fn(u) u.clone())` (copies the user; `User` needs `Clone`)
+#   help: or say which input it borrows from (Level 2, see 6.7)
+struct User { name: String, age: u32 }
+
+fn find(users: &[User], name: &str) -> Option<&User> {
+    for u in users {
+        if u.name.as_str() == name { return Some(u); }
+    }
+    None
+}

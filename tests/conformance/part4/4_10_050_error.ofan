@@ -1,0 +1,8 @@
+# error: `run` is a field of `Op`, not a method
+#   help: `(op.run)(3)`
+fn double(x: i32) -> i32 { x * 2 }
+struct Op { run: fn(i32) -> i32 }
+fn main() {
+    let op = Op { run = double };
+    let y = op.run(3);
+}

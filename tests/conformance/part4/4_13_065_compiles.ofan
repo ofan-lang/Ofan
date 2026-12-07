@@ -1,0 +1,9 @@
+# compiles
+use std::mem::size_of;
+struct Node { value: i32, next: Option<Box<Node>> }    # `next` is one pointer wide
+struct Button { label: String, on_click: Option<fn()> } # one pointer, no tag
+
+fn main() {
+    assert(size_of::<Option<&i32>>() == size_of::<&i32>());
+    assert(size_of::<Option<Box<i32>>>() == size_of::<Box<i32>>());
+}

@@ -1,0 +1,5 @@
+# error: `x` is a `&&i32`; `%` needs the value
+#   help: `**x % 2 == 0`
+fn count_even(nums: &[i32]) -> usize {
+    nums.iter().filter(fn(x) x % 2 == 0).count()
+}

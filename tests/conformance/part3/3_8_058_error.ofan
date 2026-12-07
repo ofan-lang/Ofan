@@ -1,0 +1,9 @@
+# error: `Square` does not implement `area`; `name_len` already has a body
+trait Shape {
+    fn area(self) -> f64;
+    fn name_len(self) -> usize { 5 }
+}
+
+struct Square { side: f64 }
+
+impl Shape on Square { }

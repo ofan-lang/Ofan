@@ -1,0 +1,6 @@
+# compiles
+# warning: `*p` starts a new statement here, not an operand of the `if`
+#   help: put it on a new line, or write the `if` in parentheses
+fn read(flag: bool, p: &i32) -> i32 {
+    if flag { print("flag"); } *p
+}

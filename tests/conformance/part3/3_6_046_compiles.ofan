@@ -1,0 +1,11 @@
+# compiles
+use std::ops::(Add, Mul);
+
+fn first_of<I needs Iterator>(it: I) -> Option<I::Item> {
+    for x in it { return Some(x); }
+    None
+}
+
+fn add_both<T needs (Add+Mul) with Output = T>(a: T, b: T) -> T::Output {
+    a + b                          # `T::Output`: Add and Mul both bind `Output` to `T`
+}

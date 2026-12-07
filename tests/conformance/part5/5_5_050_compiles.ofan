@@ -1,0 +1,14 @@
+# compiles
+fn done() -> bool { true }
+fn step() { print("step"); }
+
+fn main() {
+    loop { if done() { break } step(); }       # `break` is `never`, so the `if` needs no `else`
+
+    let mut result = 0;
+    loop {
+        result += 1;
+        if result == 10 { break; }
+    }
+    print(f"{result}");
+}

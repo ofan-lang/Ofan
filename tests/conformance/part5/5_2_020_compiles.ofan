@@ -1,0 +1,7 @@
+# compiles
+fn wrap(a: u8, b: u8) -> u8 { a +% b }       # 250 +% 10 is 4
+fn clamp(a: u8, b: u8) -> u8 { a +| b }      # 250 +| 10 is 255
+
+fn main() {
+    print(f"{wrap(250, 10)} {clamp(250, 10)}");
+}

@@ -1,0 +1,4 @@
+# error: `lexkit::lexer` is not exported by `lexkit`
+#   help: `use lexkit::Token;`
+# in another package
+use lexkit::lexer::Token;

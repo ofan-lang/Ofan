@@ -1,0 +1,22 @@
+# compiles
+fn largest<T needs Ord>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+fn twice<T needs Clone>(x: T) -> (T, T) {
+    (x.clone(), x)
+}
+
+fn show_pair<(K, V) needs Display>(k: K, v: V) {
+    print(f"{k} = {v}");
+}
+
+fn sum<N>(a: [N of i32]) -> i32 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < a.len() {
+        total += a[i];
+        i += 1;
+    }
+    total
+}

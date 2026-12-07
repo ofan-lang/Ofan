@@ -1,0 +1,12 @@
+# compiles
+struct Grid { rows: usize, cols: usize, data: Vec<u8> }
+
+@track_caller
+fn cell(grid: &Grid, r: usize, c: usize) -> u8 {
+    assert_msg(r < grid.rows, f"row {r} out of {grid.rows}");   # reports the caller's line
+    grid.data[r * grid.cols + c]
+}
+
+fn main() {
+    let g = Grid { rows = 1, cols = 1, data = Vec::new() };
+}

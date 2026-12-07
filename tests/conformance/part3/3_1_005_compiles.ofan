@@ -1,0 +1,8 @@
+# compiles
+fn main() {
+    let line = "  hello  ";
+    let line = line.trim();          # hides the first `line`; the new value uses it
+    let n = line.len();
+    let n = n + 1;                   # same
+    print(f"{line} {n}");
+}

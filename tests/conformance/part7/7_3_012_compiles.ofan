@@ -1,0 +1,26 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+fn make(name: &str) -> Noisy {
+    Noisy { name = String::from(name) }
+}
+
+fn both(p: Noisy, q: Noisy) {
+    let l = make("local");
+}
+
+fn main() {
+    both(make("p"), make("q"));
+    let mut v: Vec<Noisy> = Vec::new();
+    v.push(make("x0"));
+    v.push(make("x1"));
+}
+# drop local
+# drop q
+# drop p
+# drop x0
+# drop x1

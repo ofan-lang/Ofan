@@ -1,0 +1,20 @@
+# compiles
+struct Celsius { deg: f32 }
+
+trait Convert<T> { fn convert(self) -> T; }
+
+impl Convert<i32> on Celsius { fn convert(self) -> i32 { self.deg as i32 } }
+impl Convert<f64> on Celsius { fn convert(self) -> f64 { self.deg as f64 } }
+
+struct Meters { v: f32 }
+trait Scale<Rhs = Self> { fn scale(self, by: &Rhs) -> Self; }
+
+impl Scale on Meters {
+    fn scale(self, by: &Meters) -> Meters { Meters { v = self.v * by.v } }
+}
+
+fn main() {
+    let c = Celsius { deg = 21.5 };
+    let whole: i32 = c.convert();           # the expected type chooses the impl
+    print(f"{whole}");
+}

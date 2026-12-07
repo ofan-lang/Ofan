@@ -1,0 +1,7 @@
+# error: expected `(&str, i32)`, found `(&String, i32)`; a reference converts only as a whole value
+#   help: `(pair.0.as_str(), pair.1)`
+fn main() {
+    let owned = String::from("ana");
+    let pair = (&owned, 1);
+    let p: (&str, i32) = pair;
+}

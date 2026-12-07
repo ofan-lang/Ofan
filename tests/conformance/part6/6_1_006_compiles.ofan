@@ -1,0 +1,8 @@
+# compiles
+move struct Handle { fd: i32 }          # would be Copy by its fields; the author says it is not
+
+fn main() {
+    let h = Handle { fd = 3 };
+    let k = h;                          # moves
+    print(f"{k.fd}");
+}

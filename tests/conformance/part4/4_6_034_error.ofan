@@ -1,0 +1,6 @@
+# error: Ofan has no `?:` operator
+#   help: `timeout.unwrap_or(30)`
+fn main() {
+    let timeout: Option<i32> = None;
+    let t = timeout ?: 30;
+}

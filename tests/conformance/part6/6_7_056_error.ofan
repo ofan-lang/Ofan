@@ -1,0 +1,7 @@
+# error: `::<...>` takes type parameters only; regions are always inferred
+fn longest<r1>(a: &r1 str, b: &r1 str) -> &r1 str { a }
+
+fn main() {
+    let x = "a";
+    longest::<r1>(x, x);
+}

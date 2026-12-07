@@ -1,0 +1,5 @@
+# error: a function with no result leaves out `-> void`
+#   help: `fn log_value(v: i32) { ... }`
+fn log_value(v: i32) -> void {
+    print(f"value = {v}");
+}

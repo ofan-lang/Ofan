@@ -1,0 +1,7 @@
+# compiles
+fn twice<T needs Copy>(x: T) -> (T, T) { (x, x) }
+
+fn main() {
+    let (a, b) = twice(7);
+    print(f"{a} {b}");
+}

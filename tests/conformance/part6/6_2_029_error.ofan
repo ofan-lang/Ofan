@@ -1,0 +1,8 @@
+# error: `v` is borrowed with `&mut` before `v.len()` is evaluated
+#   help: `let n = v.len(); f(&mut v, n);`
+fn f(v: &mut Vec<i32>, n: usize) { }
+
+fn main() {
+    let mut v: Vec<i32> = Vec::new();
+    f(&mut v, v.len());
+}

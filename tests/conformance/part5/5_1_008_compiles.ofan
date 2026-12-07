@@ -1,0 +1,21 @@
+# compiles
+fn trace(n: i32) -> i32 {
+    print(f"{n}");
+    n
+}
+
+fn idx(n: usize) -> usize {
+    print(f"index {n}");
+    n
+}
+
+fn main() {
+    let r = trace(1) + trace(2) * trace(3);   # prints 1, 2, 3
+    let mut a = [0, 0, 0];
+    a[idx(1)] = trace(7);                     # prints "index 1", then 7
+    let mut v: Vec<usize> = Vec::new();
+    v.push(v.len());                          # the argument only reads `v`
+    let mut x = 3;
+    x *= x;                                   # 9
+    print(f"{r}");
+}

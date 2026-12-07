@@ -1,0 +1,4 @@
+# panics
+fn main() {
+    panic("the state table is corrupt");
+}

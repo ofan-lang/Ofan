@@ -1,0 +1,7 @@
+# error: `str` does not implement Clone
+#   rule: the reference is removed, and `clone` is looked up on `str`
+#   help: `copy s` copies the reference; `s.to_string()` makes a String
+fn main() {
+    let s: &str = "hi";
+    let t = s.clone();
+}

@@ -1,0 +1,4 @@
+# error: `i32` is a built-in type; choose another name
+fn f() {
+    let i32 = 5;
+}

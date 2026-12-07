@@ -1,0 +1,5 @@
+# compiles
+# warning: this line is a comment in Ofan; attributes are written `@name`, and derivation is the statement `derive Debug on T;`
+#   help: `derive Debug on P;` after the type
+#[derive(Debug)]
+struct P { x: i32 }

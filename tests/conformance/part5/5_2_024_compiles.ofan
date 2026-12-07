@@ -1,0 +1,10 @@
+# compiles
+fn main() {
+    let q = -7 / 2;                 # -3: rounds toward zero
+    let r = -7 % 2;                 # -1: the sign of the dividend
+    let e = (-7).rem_euclid(2);     # 1
+    let s: i8 = -128;
+    let a = s >> 1;                 # -64: arithmetic shift
+    let l = (s as u8) >> 1;         # 64: logical shift
+    print(f"{q} {r} {e} {a} {l}");
+}

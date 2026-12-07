@@ -1,0 +1,16 @@
+# compiles
+@layout(tag = u8)
+pub copy enum Opcode { Nop = 0x00, Load = 0x10, Store = 0x11, Halt = 0xFF }
+derive Equal, Debug, TryFrom on Opcode;
+
+enum Tile { Empty, Wall, Water = 10, Lava }    # 0, 1, 10, 11, of type i32
+
+fn decode(byte: u8) -> Option<Opcode> {
+    match Opcode::try_from(byte) { Ok(op) => Some(op), Err(_) => None }
+}
+
+fn main() {
+    let byte = Opcode::Load as u8;             # 0x10
+    let n = Tile::Lava as usize;               # 11
+    let op = decode(0x11);
+}

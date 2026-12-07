@@ -1,0 +1,5 @@
+# error: `1e9` is neither a float nor an integer literal
+#   help: `1.0e9` for a float, or `1_000_000_000` for an integer
+fn main() {
+    let a = 1e9;
+}

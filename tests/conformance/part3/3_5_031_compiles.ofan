@@ -1,0 +1,29 @@
+# compiles
+enum Direction { North, South, East, West }
+
+enum Event {
+    Quit,
+    Click(i32, i32),
+    Key { code: char, shift: bool },
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(Box<Tree<T>>, T, Box<Tree<T>>),
+}
+
+move enum Handle { Fd(i32), Null }
+
+fn describe(e: Event) -> i32 {
+    match e {
+        Event::Quit => 0,
+        Event::Click(x, y) => x + y,
+        Event::Key { shift, .. } => if shift { 1 } else { 2 },
+    }
+}
+
+fn main() {
+    let a = Event::Key { code = 'q', shift = false };
+    let b = Direction::North;
+    print(f"{describe(a)}");
+}

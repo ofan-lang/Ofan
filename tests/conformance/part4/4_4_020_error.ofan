@@ -1,0 +1,7 @@
+# error: `&` is not valid on `bool`
+#   help: `&&` for "and", `||` for "or", `!=` for "different"
+fn main() {
+    let a = true;
+    let b = false;
+    let c = a & b;
+}

@@ -1,0 +1,5 @@
+# error: `copy` is a reserved word and cannot be a name
+#   help: the compiler suggests another name
+fn main() {
+    let copy = 3;
+}

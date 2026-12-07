@@ -1,0 +1,13 @@
+# compiles
+fn divmod(a: i32, b: i32) -> (i32, i32) { (a / b, a % b) }
+
+fn main() {
+    let (q, r) = divmod(17, 5);        # destructures
+    let pair = divmod(17, 5);
+    let q2 = pair.0;                   # by position
+    let t: (i32, f32) = (1, 2.0);      # each element takes the type its use requires
+    let nested = ((1, 2), 3);
+    let x = nested.0.1;                # 2
+    let same = (1, 2) == (1, 2);
+    let less = (1, 'a') < (1, 'b');
+}

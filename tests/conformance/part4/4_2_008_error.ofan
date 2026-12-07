@@ -1,0 +1,4 @@
+# error: `0xFFFF_FFFF` does not fit `i32`
+fn main() {
+    let a: i32 = 0xFFFF_FFFF;
+}

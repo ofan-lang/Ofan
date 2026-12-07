@@ -1,0 +1,6 @@
+# error: a function with no result omits `->`
+#   help: `fn log(msg: &str) { ... }`
+fn log(msg: &str) -> void {
+    print(msg);
+}
+fn main() {}

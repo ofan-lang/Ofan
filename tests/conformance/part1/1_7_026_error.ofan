@@ -1,0 +1,4 @@
+# error: `128` does not fit `i8`
+fn main() {
+    let a: i8 = -(128);
+}

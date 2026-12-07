@@ -1,0 +1,5 @@
+# error: an integer converts to `char` with `as` only from `u8`
+fn main() {
+    let n: i32 = 65;
+    let c = n as char;
+}

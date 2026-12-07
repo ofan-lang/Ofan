@@ -1,0 +1,4 @@
+# error: the untagged `&` of this header are one region, and `&str` sits behind `&mut`, where regions must be equal
+#   help: `impl<r1, r2> Size on &r1 mut Vec<&r2 str>`
+trait Size { fn size(self) -> usize; }
+impl Size on &mut Vec<&str> { fn size(self) -> usize { 0 } }

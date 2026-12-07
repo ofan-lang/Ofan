@@ -1,0 +1,7 @@
+# error: `i32` and `i64` are different types
+#   help: widen the narrower operand: `(a as i64) + b`
+fn main() {
+    let a: i32 = 1;
+    let b: i64 = 2;
+    let c = a + b;
+}

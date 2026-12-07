@@ -1,0 +1,9 @@
+# panics
+fn pick(n: i32) -> i32 {
+    if n == 1 { return 10; }
+    unreachable()
+}
+
+fn main() {
+    let x = pick(2);
+}

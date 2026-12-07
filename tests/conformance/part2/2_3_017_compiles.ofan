@@ -1,0 +1,15 @@
+# compiles
+# src/main.ofan
+enum Direction { North, South, East, West }
+struct Config { verbose: bool }
+fn parse(s: &str) -> i32 { s.len() as i32 }
+fn main() { print("ok"); }
+
+# src/lexer.ofan
+use Config;                         # an item of the root file
+use Direction::(North, South);      # a path that starts at a root item
+use parse as parse_root;
+
+fn start(cfg: &Config) -> bool { cfg.verbose }
+fn turn(up: bool) -> Direction { if up { North } else { Direction::East } }
+fn count(src: &str) -> i32 { parse_root(src) }

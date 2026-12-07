@@ -1,0 +1,8 @@
+# compiles
+fn half(n: i32) -> Checked<i32, String> {
+    if n % 2 == 0 { Ok(n / 2) } else { Err(String::from("odd")) }
+}
+
+fn main() {
+    let _ = half(5);        # the result is discarded on purpose
+}

@@ -1,0 +1,9 @@
+# compiles
+fn main() {
+    let smile = "\u{1F600}";
+    let nul = "end\0";
+    let c = 'a';
+    let q = '\'';
+    let json = `{"name": "ana", "age": 30}`;
+    let path = `C:\tools\ofan`;
+}

@@ -1,0 +1,6 @@
+# compiles
+alias Key needs Equal + Hash + Clone;
+
+fn count_keys<K needs Key>(keys: &[K]) -> usize {
+    keys.len()
+}

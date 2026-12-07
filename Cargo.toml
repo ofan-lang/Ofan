@@ -1,0 +1,20 @@
+[package]
+name = "ofan"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The Ofan programming language"
+repository = "https://github.com/ofan-lang/Ofan"
+publish = false
+
+[[bin]]
+name = "ofan"
+path = "src/main.rs"
+
+[lib]
+name = "ofan"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]

@@ -1,0 +1,5 @@
+# error: a hole holds no string
+#   help: put it in a `let` before the literal
+fn main() {
+    print(f"{f("a")}");
+}

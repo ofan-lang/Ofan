@@ -1,0 +1,18 @@
+# error: `2.0` could be `f32` or `f64`: `Vec2` implements `Mul<f32>` and `Mul<f64>`
+#   help: `let k: f32 = 2.0;` and `v * k`, or `v * (2.0 as f32)`
+use std::ops::Mul;
+
+struct Vec2 { x: f32, y: f32 }
+
+impl Mul<f32> on Vec2 with Output = Vec2 {
+    fn mul(self, k: &f32) -> Vec2 { Vec2 { x = self.x * *k, y = self.y * *k } }
+}
+
+impl Mul<f64> on Vec2 with Output = Vec2 {
+    fn mul(self, k: &f64) -> Vec2 { Vec2 { x = self.x * (*k as f32), y = self.y * (*k as f32) } }
+}
+
+fn main() {
+    let v = Vec2 { x = 1.0, y = 2.0 };
+    let w = v * 2.0;
+}

@@ -1,0 +1,8 @@
+# error: expected `&String`, found `&str`; the element type was fixed at the first `push`
+#   help: `let mut names: Vec<&str> = Vec::new();`
+fn main() {
+    let owned = String::from("ana");
+    let mut names = Vec::new();
+    names.push(&owned);
+    names.push("bob");
+}

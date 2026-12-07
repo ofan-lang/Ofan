@@ -1,0 +1,9 @@
+# compiles
+struct User { name: String, age: u32 }
+
+fn find<r1>(users: &r1 [User], name: &str) -> Option<&r1 User> {
+    for u in users {
+        if u.name.as_str() == name { return Some(u); }
+    }
+    None
+}

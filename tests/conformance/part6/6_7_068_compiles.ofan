@@ -1,0 +1,18 @@
+# compiles
+struct App { hits: u32 }
+struct Request { path: String }
+struct Response { code: u32 }
+
+struct Route { path: &static str, handler: fn(&mut App, &Request) -> Response }   # no region on Route
+alias Parse = fn(&str) -> Option<i64>;
+
+fn home(app: &mut App, req: &Request) -> Response {
+    app.hits += 1;
+    Response { code = 200 }
+}
+
+fn serve(r: &Route, app: &mut App, req: &Request) -> Response {
+    (r.handler)(app, req)                     # a call through a field
+}
+
+fn apply<r1>(f: fn(&r1 str) -> &r1 str, s: &r1 str) -> &r1 str { f(s) }   # r1 is fixed from outside

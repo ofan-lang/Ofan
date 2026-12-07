@@ -1,0 +1,3 @@
+# error: the result may come from either input, and a tag inside a function type can only be one declared outside
+#   help: define a trait whose method has its own tag: `fn join<r1>(self, a: &r1 str, b: &r1 str) -> &r1 str`
+fn run<F needs Fn<fn(&str, &str) -> &str>>(f: F) { }

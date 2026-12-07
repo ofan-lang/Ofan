@@ -1,0 +1,7 @@
+# error: `longest` returns a borrow, and it may come from `a` or from `b`
+#   why: Ofan decides from the signature alone, and either `&str` could be the source
+#   help: return a copy: `-> String`
+#   help: or say which input it borrows from (Level 2, see 6.7)
+fn longest(a: &str, b: &str) -> &str {
+    if a.len() > b.len() { a } else { b }
+}

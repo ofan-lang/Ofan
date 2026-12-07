@@ -1,0 +1,7 @@
+# compiles
+pub copy struct Token { kind: u8, pos: u32 }
+
+impl Token {
+    pub fn text(self) -> String { String::new() }     # contract: reads only
+    fn bump(self) { self.pos += 1; }                  # not exported: `mut self` is inferred
+}

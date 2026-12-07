@@ -1,0 +1,7 @@
+# error: Ofan has no `c ? x : y`; `if` is an expression
+#   help: `if a > b { a } else { b }`
+fn main() {
+    let a = 1;
+    let b = 2;
+    let m = a > b ? a : b;
+}

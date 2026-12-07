@@ -1,0 +1,7 @@
+# error: `total` may be unassigned here: it is assigned only when `ready` is true
+#   help: assign it in an `else` branch, or give it a value at the `let`
+fn show(ready: bool) {
+    let total: u32;
+    if ready { total = 1; }
+    print(f"{total}");
+}

@@ -1,0 +1,8 @@
+# error: the branches of this `if` have different types: `i32` and `i64`
+#   help: convert one branch: `a as i64`
+fn main() {
+    let a: i32 = 1;
+    let b: i64 = 2;
+    let flag = true;
+    let c = if flag { a } else { b };
+}

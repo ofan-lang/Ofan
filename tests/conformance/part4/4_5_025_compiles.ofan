@@ -1,0 +1,7 @@
+# compiles
+fn longer<r1>(a: &r1 str, b: &r1 str) -> &r1 str {
+    if a.len() >= b.len() { a } else { b }
+}
+fn main() {
+    let w = longer("one", "three");
+}

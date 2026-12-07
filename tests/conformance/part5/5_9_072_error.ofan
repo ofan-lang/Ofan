@@ -1,0 +1,6 @@
+# error: an assignment in a closure is written in braces
+#   help: `fn() { n += 1 }`
+fn main() {
+    let mut n = 0;
+    let mut bump = fn() n += 1;
+}

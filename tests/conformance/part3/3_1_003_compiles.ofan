@@ -1,0 +1,6 @@
+# compiles
+fn sign(n: i32) -> i32 {
+    let s;
+    if n < 0 { s = -1; } else { s = 1; }
+    s
+}

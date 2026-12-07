@@ -1,0 +1,6 @@
+# panics
+fn add(a: u8, b: u8) -> u8 { a + b }
+
+fn main() {
+    let r = add(250, 10);
+}

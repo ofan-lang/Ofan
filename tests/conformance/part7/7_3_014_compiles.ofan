@@ -1,0 +1,19 @@
+# compiles
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+fn make(name: &str) -> Noisy {
+    Noisy { name = String::from(name) }
+}
+
+fn main() {
+    let mut slot = make("old");
+    slot = make("new");        # `make` runs, then `old` is dropped, then `new` is stored
+    print("assigned");
+}
+# drop old
+# assigned
+# drop new

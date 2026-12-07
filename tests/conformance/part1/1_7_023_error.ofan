@@ -1,0 +1,4 @@
+# error: `_` may stand only between two digits
+fn main() {
+    let a = 0x_FF;
+}

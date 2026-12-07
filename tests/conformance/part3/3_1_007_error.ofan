@@ -1,0 +1,7 @@
+# error: `i` hides another `i`, and the new value does not use it
+#   help: choose another name for the second `i`
+fn main() {
+    let i = 1;
+    let i = 0;
+    print(f"{i}");
+}

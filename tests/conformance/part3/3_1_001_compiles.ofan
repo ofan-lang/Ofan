@@ -1,0 +1,10 @@
+# compiles
+fn main() {
+    let count = 3;                   # i32, by default
+    let ratio: f64 = 0.5;
+    let mut total = 0;
+    total += count;
+    let (mut lo, hi) = (1, 10);
+    lo += 1;
+    print(f"{total} {ratio} {lo} {hi}");
+}

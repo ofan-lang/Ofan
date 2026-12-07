@@ -1,0 +1,3 @@
+# error: `Pair` is marked `copy`, but its field `name` is not Copy when `T` is
+#   help: remove `copy`, or change the field
+copy struct Pair<T> { value: T, name: String }

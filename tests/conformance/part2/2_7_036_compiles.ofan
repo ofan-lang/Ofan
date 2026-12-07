@@ -1,0 +1,8 @@
+# compiles
+fn main() {
+    print(f"{double(21)}");
+}
+
+fn double(n: i32) -> i32 { helper(n) * 2 }   # used before `helper` appears
+
+fn helper(n: i32) -> i32 { n }

@@ -1,0 +1,4 @@
+# error: parameters are not grouped; each parameter writes its own type
+fn area(w, h: f32) -> f32 {
+    w * h
+}

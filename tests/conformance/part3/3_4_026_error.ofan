@@ -1,0 +1,2 @@
+# error: a struct without fields is written `struct Marker {}`
+struct Marker;

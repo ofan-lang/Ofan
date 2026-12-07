@@ -1,0 +1,16 @@
+# compiles
+enum Direction { North, South }
+
+struct Point { x: f64, y: f64 }
+
+impl Point {
+    fn new(x: f64, y: f64) -> Point { Point { x, y } }
+    fn norm1(self) -> f64 { self.x + self.y }
+}
+
+fn main() {
+    let d = Direction::South;                 # `::` names a variant
+    let p = Point::new(1.0, 2.0);             # `::` names an associated function
+    let n = p.norm1();                        # `.` calls a method on a value
+    print(n);
+}

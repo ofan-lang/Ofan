@@ -1,0 +1,7 @@
+# compiles
+fn main() {
+    let c = 'a';
+    let after = 'b' > c;
+    let code = c as u32;                  # 97
+    let back = char::try_from(code);      # Ok('a')
+}

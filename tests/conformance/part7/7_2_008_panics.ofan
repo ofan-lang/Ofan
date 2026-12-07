@@ -1,0 +1,8 @@
+# panics
+fn shift(x: u8, n: u32) -> u8 {
+    x << n
+}
+
+fn main() {
+    let r = shift(1, 8);       # 8 is the width of u8
+}

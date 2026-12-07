@@ -1,0 +1,8 @@
+# error: `Point` is a type, and a path through a type is written with `::`
+#   help: `Point::new(1.0, 2.0)`
+struct Point { x: f64, y: f64 }
+impl Point { fn new(x: f64, y: f64) -> Point { Point { x, y } } }
+
+fn main() {
+    let p = Point.new(1.0, 2.0);
+}

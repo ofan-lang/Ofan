@@ -1,0 +1,6 @@
+# compiles
+use std::ops::(Add, Mul);
+
+fn sum_and_product<A, M, T needs Copy + Add with Output = A + Mul with Output = M>(x: T, y: T) -> (A, M) {
+    (x + y, x * y)
+}

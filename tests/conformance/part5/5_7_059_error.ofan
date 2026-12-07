@@ -1,0 +1,4 @@
+# error: a range takes two bounds
+fn main() {
+    let r = 1..2..3;
+}

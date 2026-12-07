@@ -1,0 +1,5 @@
+# error: the closure borrows `n`, and the box outlives `n`
+#   help: `move fn` or `copy fn`
+fn make_adder(n: i32) -> Box<dyn Fn<fn(i32) -> i32>> {
+    Box::new(fn(x) { x + n })
+}

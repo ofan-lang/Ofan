@@ -1,0 +1,6 @@
+# error: a `str` is not iterated directly
+#   help: `s.chars()` iterates characters, `s.bytes()` iterates bytes
+fn main() {
+    let s = "año";
+    for ch in s { print(ch); }
+}

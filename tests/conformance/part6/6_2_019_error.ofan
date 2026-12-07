@@ -1,0 +1,5 @@
+# error: `buf` was moved on line 2
+fn fill(buf: &mut Vec<u8>) {
+    let t = buf;                # no expected type: moved
+    buf.push(2);
+}

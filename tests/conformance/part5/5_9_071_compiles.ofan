@@ -1,0 +1,25 @@
+# compiles
+struct Item { price: u64, qty: u32 }
+struct User { name: String }
+
+fn total(items: &Vec<Item>) -> u64 {
+    items.iter().map(fn(it) it.price * u64::from(it.qty)).sum()
+}
+
+fn has(users: &Vec<User>, name: &str) -> bool {
+    users.iter().any(fn(u) u.name == name)
+}
+
+fn main() {
+    let base = 10;
+    let add = copy fn(x: i32) x + base;                      # an untyped `let`: the parameter type is written
+    let parse = fn(s: &str) -> Option<i32> { Some(s.len() as i32) };   # a written result type: block body
+    let limit = 3;
+    let xs: Vec<i32> = Vec::new();
+    if xs.iter().any(fn(x) *x > limit) { print("found"); }   # the `)` of `any` ends the body
+    let mut n = 0;
+    let mut bump = fn() { n += 1 };                          # an assignment is written in braces
+    bump();
+    let two = (fn(x: i32) x + 1)(2);                         # called at once: parentheses
+    print(f"{add(1)} {two} {n}");
+}

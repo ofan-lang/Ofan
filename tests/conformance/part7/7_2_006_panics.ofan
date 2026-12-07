@@ -1,0 +1,9 @@
+# panics
+fn last_index(v: &Vec<i32>) -> usize {
+    v.len() - 1       # fails on an empty list: 0 - 1 does not fit usize
+}
+
+fn main() {
+    let v: Vec<i32> = Vec::new();
+    let i = last_index(&v);
+}

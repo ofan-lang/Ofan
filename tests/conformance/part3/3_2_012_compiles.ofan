@@ -1,0 +1,18 @@
+# compiles
+struct Counter { n: i32 }
+
+impl Counter {
+    fn new() -> Self { Counter { n = 0 } }    # associated function: no receiver
+    fn get(self) -> i32 { self.n }            # reads
+    fn bump(mut self) { self.n += 1; }        # writes
+    fn finish(move self) -> i32 { self.n }    # consumes
+}
+
+fn main() {
+    let mut c = Counter::new();
+    c.bump();
+    let n = c.get();
+    print(f"{n}");
+    let total = c.finish();
+    print(f"{total}");
+}

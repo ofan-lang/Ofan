@@ -1,0 +1,11 @@
+# compiles
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let mut p = Point { x = 1, y = 2 };
+    let r = &mut p;
+    r.x = 10;                    # `.` goes through the reference
+    (*r).y = 20;                 # allowed, never needed
+    let q = &p;
+    print(f"{q.x} {q.y}");
+}

@@ -1,0 +1,11 @@
+# error: Ofan cells have no guard object; the cell is borrowed while the closure runs
+#   help: `graph.write(fn(g) { ... })`
+use std::rc::Rc;
+use std::cell::RefCell;
+
+struct Node { visited: bool }
+alias Link = Rc<RefCell<Node>>;
+
+fn touch(graph: &Link) {
+    let mut g = graph.borrow_mut();
+}

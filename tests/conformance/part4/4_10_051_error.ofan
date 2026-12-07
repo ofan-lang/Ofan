@@ -1,0 +1,6 @@
+# error: this type accepts only functions without captures
+#   help: take `F needs Fn<fn(i32) -> i32>` instead
+fn main() {
+    let k = 3;
+    let f: fn(i32) -> i32 = fn(x) { x + k };
+}

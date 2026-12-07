@@ -1,0 +1,9 @@
+# compiles
+# warning: this changes a copy of `counters[1]`; `counters[1]` stays the same
+#   help: `let c = &mut counters[1];` to change the element, or `copy counters[1]` if the copy is intended
+struct Counter { hits: u32, misses: u32 }
+fn main() {
+    let mut counters = [4 of Counter { hits = 0, misses = 0 }];
+    let mut c = counters[1];
+    c.hits += 1;
+}

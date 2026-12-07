@@ -1,0 +1,6 @@
+# compiles
+fn main() {
+    let t: &[i32] = &[1, 2, 3];
+    let n = &5;
+    print(f"{t.len()} {*n}");
+}

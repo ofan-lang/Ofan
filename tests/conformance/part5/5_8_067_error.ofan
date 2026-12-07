@@ -1,0 +1,11 @@
+# error: this `match` does not cover `Direction::West`
+#   help: add an arm `Direction::West => ...`, or `_ => ...`
+enum Direction { North, South, East, West }
+
+fn turn(d: Direction) -> i32 {
+    match d {
+        Direction::North => 0,
+        Direction::South => 1,
+        Direction::East => 2,
+    }
+}

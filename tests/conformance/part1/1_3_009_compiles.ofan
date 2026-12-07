@@ -1,0 +1,2 @@
+# compiles
+fn same<T needs Equal+Ord>(a: T, b: T) -> bool { a == b }

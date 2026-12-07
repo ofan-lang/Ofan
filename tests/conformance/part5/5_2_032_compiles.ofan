@@ -1,0 +1,11 @@
+# compiles
+fn main() {
+    let mut flags: u32 = 0;
+    flags |= 4;
+    flags <<= 1;
+    let mut h: u32 = 7;
+    h ^= flags;
+    let mut n: u8 = 250;
+    n +|= 10;                    # saturates at 255
+    print(f"{flags} {h} {n}");
+}

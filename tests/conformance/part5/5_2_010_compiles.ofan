@@ -1,0 +1,12 @@
+# compiles
+fn main() {
+    let hi: u16 = 1;
+    let lo: u16 = 2;
+    let word = hi << 8 | lo;            # a shift inside `|` needs no parentheses
+    let sum = 1 + 2 * 3;                # 7
+    let ok = 1 + 2 < 4 && !false;       # comparison binds tighter than `&&`
+    let n: i32 = 5;
+    let b = -n as u8;                   # (-n) as u8: prefix binds tighter than `as`
+    let len = "abc".len().max(1);        # postfix operators apply left to right
+    print(f"{word} {sum} {ok} {b} {len}");
+}

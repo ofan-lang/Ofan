@@ -1,0 +1,8 @@
+# compiles
+struct User<r1> { name: &r1 str, age: u32 }
+
+fn main() {
+    let text = String::from("ana");
+    let u = User { name = text.as_str(), age = 30 };
+    print(u.name);
+}

@@ -1,0 +1,9 @@
+# compiles
+fn main() {
+    let ready = true;
+    let done = false;
+    let go = ready && !done;
+    let differ = ready != done;    # the exclusive or of two bools
+    let n = 5;
+    let nonzero = n != 0;
+}

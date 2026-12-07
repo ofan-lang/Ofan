@@ -1,0 +1,6 @@
+# error: `?` needs a function that returns an `Option` or a `Checked`
+#   help: use `match` or `if let`, or `.expect("...")`
+fn first(v: &Vec<i32>) -> i32 {
+    let a = v.get(0)?;
+    *a
+}

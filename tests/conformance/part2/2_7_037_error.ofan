@@ -1,0 +1,6 @@
+# error: `later` is not declared before this statement
+#   help: a `let` is visible only after its line
+fn main() {
+    print(f"{later}");
+    let later = 1;
+}

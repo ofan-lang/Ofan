@@ -1,0 +1,18 @@
+# compiles
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn log_value(v: i32) {
+    print(f"value = {v}");
+}
+
+fn halt() -> never {
+    loop {}
+}
+
+fn clamp(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    v
+}

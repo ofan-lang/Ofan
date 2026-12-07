@@ -1,0 +1,5 @@
+# error: a format hole holds no `::` path
+#   help: `let max = i64::MAX;` before the literal
+fn main() {
+    print(f"{i64::MAX}");
+}

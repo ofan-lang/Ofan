@@ -1,0 +1,3 @@
+# error: the result of this function type may come from either input, and a function type cannot declare a tag of its own
+#   help: a trait with the method `fn pick<r1>(self, a: &r1 str, b: &r1 str) -> &r1 str`
+struct Pick { choose: fn(&str, &str) -> &str }

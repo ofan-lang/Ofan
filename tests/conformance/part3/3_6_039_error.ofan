@@ -1,0 +1,3 @@
+# error: a requirement on `I::Item` is written in the bound of `I`
+#   help: `<I needs Iterator with (Item needs Ord)>`
+fn f<I needs Iterator, I::Item needs Ord>(it: I) { }

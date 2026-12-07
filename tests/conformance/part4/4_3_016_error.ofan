@@ -1,0 +1,5 @@
+# error: `-1` does not fit `u32`
+#   help: `u32::MAX`, or `(-1 as i32) as u32` to keep the bits
+fn main() {
+    let m = -1 as u32;
+}

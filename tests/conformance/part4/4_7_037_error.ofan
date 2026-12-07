@@ -1,0 +1,6 @@
+# error: the length of an array must be a constant
+#   help: use a `const`, or a growable `Vec`
+fn make(n: usize) {
+    let a: [n of i32] = [n of 0];
+}
+fn main() {}

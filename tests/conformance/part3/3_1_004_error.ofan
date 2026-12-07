@@ -1,0 +1,7 @@
+# error: `x` is assigned twice, but it is not mutable
+#   help: `let mut x;`
+fn main() {
+    let x;
+    x = 1;
+    x = 2;
+}

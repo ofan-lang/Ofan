@@ -1,0 +1,8 @@
+# compiles
+fn log(msg: &str) {
+    print(msg);
+}
+fn main() {
+    log("hi");
+    let v = log("again");     # v is void
+}

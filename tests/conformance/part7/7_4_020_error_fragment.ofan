@@ -1,0 +1,9 @@
+# error: `AppError` does not implement `From<String>`
+#   help: write `impl From<String> on AppError { ... }`
+enum AppError { Msg(String) }
+
+fn run() -> Checked<void, AppError> {
+    let r: Checked<void, String> = Err(String::from("bad"));
+    r?;
+    Ok(void)
+}

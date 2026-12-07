@@ -1,0 +1,5 @@
+# error: neither `Equal` nor `geo::Point` is declared in this package
+#   help: a struct of this package can hold it: `struct PointView { inner: geo::Point }`
+impl Equal on geo::Point {
+    fn equal(self, other: &geo::Point) -> bool { todo() }
+}

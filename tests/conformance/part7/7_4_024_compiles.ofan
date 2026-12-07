@@ -1,0 +1,8 @@
+# compiles
+fn save(n: i32) -> Checked<void, String> {
+    if n > 0 { Ok(void) } else { Err(String::from("not positive")) }
+}
+
+fn main() {
+    let _ = save(3);
+}

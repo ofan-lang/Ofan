@@ -1,0 +1,15 @@
+# compiles
+struct Point { x: i32, y: i32 }
+
+struct Config { port: u16, verbose: bool }
+derive Default on Config;
+
+fn main() {
+    let x = 1;
+    let y = 2;
+    let a = Point { x, y };                         # shorthand
+    let b = Point { y = 5, x = 4 };                 # any order
+    let cfg = Config { port = 8080, ..Config::default() };
+    if (Point { x = 1, y = 2 }).x == a.x { print("same x"); }
+    print(f"{b.x} {cfg.port} {cfg.verbose}");
+}

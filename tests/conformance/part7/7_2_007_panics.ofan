@@ -1,0 +1,8 @@
+# panics
+fn negate(x: i8) -> i8 {
+    -x
+}
+
+fn main() {
+    let n = negate(-128);      # 128 does not fit i8
+}

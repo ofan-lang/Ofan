@@ -1,0 +1,9 @@
+# compiles
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x = 1, y = 2 };
+    let r: &Point = &p;
+    let q = r.clone();          # the reference is removed: Point::clone, a copy of the Point
+    print(f"{q.x} {q.y}");
+}

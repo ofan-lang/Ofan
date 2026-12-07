@@ -1,0 +1,13 @@
+# compiles
+enum Event {
+    Quit,
+    Click(i32, i32),
+    Key { code: char, shift: bool },
+}
+
+fn main() {
+    let a = Event::Quit;
+    let b = Event::Click(3, 4);
+    let c = Event::Key { code = 'q', shift = false };
+    let d: Option<Event> = Some(Event::Quit);
+}

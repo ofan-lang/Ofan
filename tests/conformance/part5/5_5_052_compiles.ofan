@@ -1,0 +1,16 @@
+# compiles
+fn contains(grid: &Vec<Vec<i32>>, target: i32) -> bool {
+    let mut found = false;
+    rows: for row in grid {
+        for cell in row {
+            if cell == target { found = true; break rows; }
+        }
+    }
+    found
+}
+
+fn main() {
+    let mut grid: Vec<Vec<i32>> = Vec::new();
+    grid.push(Vec::new());
+    print(contains(&grid, 3));
+}

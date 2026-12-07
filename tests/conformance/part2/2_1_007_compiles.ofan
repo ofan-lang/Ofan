@@ -1,0 +1,6 @@
+# compiles
+fn show(n: i32) {
+    let label;
+    if n > 0 { label = "positive"; } else { label = "not positive"; }
+    print(label);
+}

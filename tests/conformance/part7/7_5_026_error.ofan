@@ -1,0 +1,5 @@
+# error: `?` in a `main` that returns `void`
+#   help: `fn main() -> Checked<void, AnyError> { ... Ok(void) }`
+fn main() {
+    let n = "7".parse::<i32>()?;
+}

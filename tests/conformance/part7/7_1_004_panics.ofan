@@ -1,0 +1,12 @@
+# panics
+struct Noisy { name: String }
+
+impl Drop on Noisy {
+    fn drop(mut self) { print(f"drop {self.name}"); }
+}
+
+fn main() {
+    let g = Noisy { name = String::from("guard") };
+    panic("stop");
+    # the text "drop guard" is never printed
+}

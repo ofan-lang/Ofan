@@ -1,0 +1,8 @@
+# compiles
+struct Cell { alive: bool }
+struct Grid { cells: Vec<Cell>, w: usize }
+trait Lookup with Item { fn first(self) -> Option<Self::Item>; }
+
+impl Lookup on &Grid with Item = &Cell {      # one region for both `&`
+    fn first(self) -> Option<Self::Item> { self.cells.get(0) }
+}

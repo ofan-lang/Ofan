@@ -1,0 +1,10 @@
+# compiles
+fn main() {
+    let name = "Ana";
+    let score = 9.41;
+    let n = 42;
+    print(f"{name} scored {score:.1}");   # Ana scored 9.4
+    print(f"{n::>5}");                     # fill `:`, align `>`, width 5
+    print(f"{{braces}}");                  # writes {braces}
+    print("{x}");                         # plain string: the text {x}
+}

@@ -1,0 +1,6 @@
+# compiles
+fn main() {
+    let grid: [1024 of u8] = [1024 of 0];
+    let g3 = copy grid;                 # explicit: no warning
+    print(f"{grid.len()} {g3.len()}");
+}

@@ -1,0 +1,6 @@
+# panics
+fn main() {
+    let a = [10, 20, 30];
+    let i: i32 = -1;
+    let x = a[i];     # index -1 of type i32, length 3
+}

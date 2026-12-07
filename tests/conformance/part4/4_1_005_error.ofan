@@ -1,0 +1,5 @@
+# error: expected `f64`, found an integer literal
+#   help: `1.0`
+fn main() {
+    let x: f64 = 1;
+}

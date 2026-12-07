@@ -1,0 +1,4 @@
+# error: `Twin` has no method that can be called through `dyn`: `twin` returns `Self`
+trait Twin { fn twin(self) -> Self; }
+fn use_it(t: Box<dyn Twin>) {}
+fn main() {}

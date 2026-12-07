@@ -1,0 +1,6 @@
+# error: `as` converts only an enum whose variants have no fields; `Shape::Circle` has one
+#   help: a `match` that gives the number of each variant
+enum Shape { Circle(f32), Square(f32) }
+fn main() {
+    let k = Shape::Circle(1.0) as u8;
+}

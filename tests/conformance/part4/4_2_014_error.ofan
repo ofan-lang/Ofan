@@ -1,0 +1,5 @@
+# error: `1.0e-50` is not zero but rounds to zero in `f32` (smallest positive value about 1.4e-45)
+#   help: write `0.0`, or use `f64`
+fn main() {
+    let tiny: f32 = 1.0e-50;
+}

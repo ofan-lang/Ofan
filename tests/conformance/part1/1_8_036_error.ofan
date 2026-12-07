@@ -1,0 +1,5 @@
+# error: `\u{D800}` is not a Unicode scalar value
+#   help: valid values are 0 to 10FFFF, excluding D800 to DFFF
+fn main() {
+    let s = "\u{D800}";
+}

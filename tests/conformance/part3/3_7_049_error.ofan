@@ -1,0 +1,7 @@
+# error: `T` is not declared
+#   help: `impl<T> Wrapper<T>`
+struct Wrapper<T> { value: T }
+
+impl Wrapper<T> {
+    fn get(self) -> i32 { 0 }
+}

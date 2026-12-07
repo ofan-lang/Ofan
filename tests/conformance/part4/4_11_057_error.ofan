@@ -1,0 +1,6 @@
+# error: the return paths have different types
+#   help: return `Box<dyn Iterator with Item = i32>`
+fn numbers(flag: bool) -> needs Iterator with Item = i32 {
+    if flag { (0..3) } else { (0..3).map(fn(i) { i * 2 }) }
+}
+fn main() {}

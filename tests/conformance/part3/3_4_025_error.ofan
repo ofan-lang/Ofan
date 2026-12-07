@@ -1,0 +1,2 @@
+# error: duplicate field `x` in `Point`
+struct Point { x: f32, x: f32 }

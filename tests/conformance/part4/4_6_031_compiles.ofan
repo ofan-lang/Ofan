@@ -1,0 +1,15 @@
+# compiles
+fn half(n: i32) -> Option<i32> {
+    if n % 2 == 0 { Some(n / 2) } else { None }
+}
+fn quarter(n: i32) -> Option<i32> {
+    let h = half(n)?;
+    half(h)
+}
+fn port(text: &str) -> Checked<u16, AnyError> {
+    let p = u16::parse(text)?;     # ParseIntError becomes AnyError
+    Ok(p)
+}
+fn main() {
+    let q = quarter(8);
+}
