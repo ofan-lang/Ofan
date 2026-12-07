@@ -38,13 +38,51 @@ pub fn resolve(file: &File) -> Vec<Diagnostic> {
     r.diags
 }
 
+/// A binding in scope, with what it allows (3.1).
+#[derive(Clone)]
+struct Local {
+    mutable: bool,
+    /// The `let` gave it a value, so it is already initialised.
+    had_init: bool,
+    /// How many times it has been assigned since it was declared.
+    assigned: u32,
+    /// Whether assignment mutability is checked here. A parameter or a pattern binding may
+    /// name a mutable place behind a reference, which needs types, so it is left unchecked.
+    checked: bool,
+}
+
+impl Local {
+    /// A binding that already holds a value: a parameter or a pattern match.
+    fn bound(mutable: bool) -> Local {
+        Local {
+            mutable,
+            had_init: true,
+            assigned: 0,
+            checked: false,
+        }
+    }
+}
+
 /// One lexical scope.
 struct Scope {
-    /// Names visible so far, in source order.
-    declared: HashSet<String>,
+    /// Names visible so far, in source order, each with its binding.
+    names: HashMap<String, Local>,
     /// Every name this scope binds, whether or not it is declared yet. A use of one of
     /// these before it is declared is a use before its line (2.7).
     lets: HashSet<String>,
+}
+
+impl Scope {
+    /// A scope pre-populated with already-bound names (parameters or pattern bindings).
+    fn with(bound: Vec<(String, bool)>) -> Scope {
+        Scope {
+            names: bound
+                .into_iter()
+                .map(|(n, m)| (n, Local::bound(m)))
+                .collect(),
+            lets: HashSet::new(),
+        }
+    }
 }
 
 struct Resolver {
@@ -218,16 +256,16 @@ impl Resolver {
             let mut params = Vec::new();
             for p in &f.params {
                 if let Param::Typed { pat, .. } = p {
-                    collect_pat_names(pat, &mut params);
+                    collect_pat_bindings(pat, &mut params);
                 }
             }
-            self.block_with(body, &params);
+            self.block_with(body, params);
         }
     }
 
-    /// Resolves a block in a fresh scope, with `extra` names already declared (parameters,
+    /// Resolves a block in a fresh scope, with `extra` bindings already declared (parameters,
     /// or the bindings of an `if let`, `match` arm, `for` or closure).
-    fn block_with(&mut self, block: &Block, extra: &[String]) {
+    fn block_with(&mut self, block: &Block, extra: Vec<(String, bool)>) {
         let mut lets = HashSet::new();
         for stmt in &block.stmts {
             match &stmt.kind {
@@ -244,10 +282,9 @@ impl Resolver {
                 StmtKind::Expr { .. } => {}
             }
         }
-        self.scopes.push(Scope {
-            declared: extra.iter().cloned().collect(),
-            lets,
-        });
+        let mut scope = Scope::with(extra);
+        scope.lets = lets;
+        self.scopes.push(scope);
 
         for stmt in &block.stmts {
             match &stmt.kind {
@@ -258,14 +295,17 @@ impl Resolver {
                     if let Some(init) = init {
                         self.expr(init);
                     }
-                    let mut names = Vec::new();
-                    collect_pat_names(pat, &mut names);
-                    self.declare(names);
+                    let mut bindings = Vec::new();
+                    collect_pat_bindings(pat, &mut bindings);
+                    for (name, mutable) in bindings {
+                        self.shadow_check(&name, pat.span, init.as_ref());
+                        self.bind(name, mutable, init.is_some());
+                    }
                 }
                 StmtKind::Const(c) => {
                     self.expr(&c.value);
                     if let Some(name) = &c.name {
-                        self.declare(vec![name.name.clone()]);
+                        self.bind(name.name.clone(), false, true);
                     }
                 }
                 StmtKind::Expr { expr, .. } => self.expr(expr),
@@ -279,19 +319,45 @@ impl Resolver {
     }
 
     fn block(&mut self, block: &Block) {
-        self.block_with(block, &[]);
+        self.block_with(block, Vec::new());
     }
 
-    fn declare(&mut self, names: Vec<String>) {
+    /// Adds a binding to the innermost scope.
+    fn bind(&mut self, name: String, mutable: bool, had_init: bool) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.declared.extend(names);
+            scope.names.insert(
+                name,
+                Local {
+                    mutable,
+                    had_init,
+                    assigned: 0,
+                    checked: true,
+                },
+            );
+        }
+    }
+
+    /// A `let` that shadows a same-scope binding whose value ignores it is an error (3.1).
+    fn shadow_check(&mut self, name: &str, span: crate::diag::Span, init: Option<&Expr>) {
+        let shadows = self
+            .scopes
+            .last()
+            .is_some_and(|s| s.names.contains_key(name));
+        if shadows && !init.is_some_and(|e| expr_uses_name(e, name)) {
+            self.diags.push(
+                Diagnostic::error(
+                    span,
+                    format!("`{name}` hides another `{name}`, and the new value does not use it"),
+                )
+                .with_help(format!("choose another name for the second `{name}`")),
+            );
         }
     }
 
     /// Checks a single bare name used as a value.
     fn use_name(&mut self, ident: &Ident) {
         let name = &ident.name;
-        if self.scopes.iter().any(|s| s.declared.contains(name)) {
+        if self.scopes.iter().any(|s| s.names.contains_key(name)) {
             return;
         }
         // Not declared yet. If a scope binds it later, it is used before its line (2.7).
@@ -348,10 +414,11 @@ impl Resolver {
                     self.expr(base);
                 }
             }
-            ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }
+            ExprKind::Assign(op, lhs, rhs) => self.assign(op.is_some(), lhs, rhs),
             ExprKind::Range { lo, hi, .. } => {
                 if let Some(lo) = lo {
                     self.expr(lo);
@@ -375,49 +442,53 @@ impl Resolver {
             ExprKind::Block(b) | ExprKind::Unsafe(b) => self.block(b),
             ExprKind::If { cond, then, else_ } => {
                 let bound = self.cond(cond);
-                self.block_with(then, &bound);
+                let snap = self.capture();
+                self.block_with(then, bound);
+                let after_then = self.capture();
+                self.restore(&snap);
                 if let Some(e) = else_ {
                     self.expr(e);
                 }
+                let after_else = self.capture();
+                self.merge_branches(&snap, &[after_then, after_else]);
             }
             ExprKind::Match(scrutinee, arms) => {
                 self.expr(scrutinee);
+                let snap = self.capture();
+                let mut afters = Vec::new();
                 for arm in arms {
+                    self.restore(&snap);
                     let mut bound = Vec::new();
-                    collect_pat_names(&arm.pat, &mut bound);
-                    self.scopes.push(Scope {
-                        declared: bound.into_iter().collect(),
-                        lets: HashSet::new(),
-                    });
+                    collect_pat_bindings(&arm.pat, &mut bound);
+                    self.scopes.push(Scope::with(bound));
                     if let Some(guard) = &arm.guard {
                         self.expr(guard);
                     }
                     self.expr(&arm.body);
                     self.scopes.pop();
+                    afters.push(self.capture());
                 }
+                self.merge_branches(&snap, &afters);
             }
             ExprKind::Loop(_, b) => self.block(b),
             ExprKind::While(_, cond, b) => {
                 let bound = self.cond(cond);
-                self.block_with(b, &bound);
+                self.block_with(b, bound);
             }
             ExprKind::For {
                 pat, iter, body, ..
             } => {
                 self.expr(iter);
                 let mut bound = Vec::new();
-                collect_pat_names(pat, &mut bound);
-                self.block_with(body, &bound);
+                collect_pat_bindings(pat, &mut bound);
+                self.block_with(body, bound);
             }
             ExprKind::Closure { params, body, .. } => {
                 let mut bound = Vec::new();
                 for p in params {
-                    collect_pat_names(&p.pat, &mut bound);
+                    collect_pat_bindings(&p.pat, &mut bound);
                 }
-                self.scopes.push(Scope {
-                    declared: bound.into_iter().collect(),
-                    lets: HashSet::new(),
-                });
+                self.scopes.push(Scope::with(bound));
                 self.expr(body);
                 self.scopes.pop();
             }
@@ -430,8 +501,8 @@ impl Resolver {
         }
     }
 
-    /// Resolves a condition and returns the names it binds (`if let` / `while let`).
-    fn cond(&mut self, cond: &Cond) -> Vec<String> {
+    /// Resolves a condition and returns the bindings it introduces (`if let` / `while let`).
+    fn cond(&mut self, cond: &Cond) -> Vec<(String, bool)> {
         match cond {
             Cond::Expr(e) => {
                 self.expr(e);
@@ -440,8 +511,106 @@ impl Resolver {
             Cond::Let(pat, e) => {
                 self.expr(e);
                 let mut bound = Vec::new();
-                collect_pat_names(pat, &mut bound);
+                collect_pat_bindings(pat, &mut bound);
                 bound
+            }
+        }
+    }
+
+    /// Checks an assignment `lhs = rhs` or `lhs op= rhs` against mutability (3.1).
+    fn assign(&mut self, compound: bool, lhs: &Expr, rhs: &Expr) {
+        self.expr(rhs);
+        let Some(target) = assign_target(lhs) else {
+            self.expr(lhs);
+            return;
+        };
+        let Some(b) = self.binding_mut(&target.name) else {
+            // Not a known local: a static or an item, resolved in a later increment.
+            self.use_name(target);
+            return;
+        };
+        if b.mutable || !b.checked {
+            b.assigned += 1;
+            return;
+        }
+        // A binding without a value accepts one assignment, its initialisation; a compound
+        // assignment is always a mutation and never that first value.
+        let allowed = if b.had_init || compound { 0 } else { 1 };
+        if b.assigned < allowed {
+            b.assigned += 1;
+            return;
+        }
+        let had_init = b.had_init;
+        b.assigned += 1;
+        let name = &target.name;
+        if had_init || compound {
+            self.diags.push(Diagnostic::error(
+                target.span,
+                format!("`{name}` is not mutable, so it cannot be assigned"),
+            ));
+        } else {
+            self.diags.push(
+                Diagnostic::error(
+                    target.span,
+                    format!("`{name}` is assigned twice, but it is not mutable"),
+                )
+                .with_help(format!("`let mut {name};`")),
+            );
+        }
+    }
+
+    /// The binding of a name in the innermost scope that has it.
+    fn binding_mut(&mut self, name: &str) -> Option<&mut Local> {
+        self.scopes
+            .iter_mut()
+            .rev()
+            .find_map(|s| s.names.get_mut(name))
+    }
+
+    /// Captures how many times each in-scope binding has been assigned, so the branches of
+    /// an `if` or `match` can be measured from the same start and merged.
+    fn capture(&self) -> Vec<HashMap<String, u32>> {
+        self.scopes
+            .iter()
+            .map(|s| {
+                s.names
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.assigned))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn restore(&mut self, snap: &[HashMap<String, u32>]) {
+        for (scope, counts) in self.scopes.iter_mut().zip(snap) {
+            for (name, n) in counts {
+                if let Some(b) = scope.names.get_mut(name) {
+                    b.assigned = *n;
+                }
+            }
+        }
+    }
+
+    /// After the branches, a binding counts as assigned as many times as the branch that
+    /// assigned it most, because only one branch runs.
+    fn merge_branches(
+        &mut self,
+        snap: &[HashMap<String, u32>],
+        branches: &[Vec<HashMap<String, u32>>],
+    ) {
+        for (i, scope) in self.scopes.iter_mut().enumerate() {
+            for (name, b) in scope.names.iter_mut() {
+                let mut max = snap
+                    .get(i)
+                    .and_then(|m| m.get(name))
+                    .copied()
+                    .unwrap_or(b.assigned);
+                for branch in branches {
+                    if let Some(n) = branch.get(i).and_then(|m| m.get(name)) {
+                        max = max.max(*n);
+                    }
+                }
+                b.assigned = max;
             }
         }
     }
@@ -684,6 +853,92 @@ fn type_name(ty: &Type) -> Option<String> {
     }
 }
 
+/// The target of an assignment, when it is one plain name.
+fn assign_target(expr: &Expr) -> Option<&Ident> {
+    match &expr.kind {
+        ExprKind::Path(p) => single_segment(p),
+        ExprKind::Paren(e) => assign_target(e),
+        _ => None,
+    }
+}
+
+/// Whether an expression uses a given bare name, so a shadowing `let` that transforms the
+/// old value (`let i = i + 1`, `let s = s.trim()`) is told apart from one that ignores it.
+fn expr_uses_name(expr: &Expr, name: &str) -> bool {
+    let any = |es: &[Expr]| es.iter().any(|e| expr_uses_name(e, name));
+    match &expr.kind {
+        ExprKind::Path(p) => single_segment(p).is_some_and(|i| i.name == name),
+        ExprKind::Lit(_) | ExprKind::SelfValue | ExprKind::Break(_) | ExprKind::Continue(_) => {
+            false
+        }
+        ExprKind::Format(parts) => parts.iter().any(|part| match part {
+            FmtPart::Hole { expr, .. } => expr_uses_name(expr, name),
+            FmtPart::Text(_) => false,
+        }),
+        ExprKind::Paren(e)
+        | ExprKind::Unary(_, e)
+        | ExprKind::Cast(e, _)
+        | ExprKind::Field(e, _)
+        | ExprKind::TupleField(e, _, _)
+        | ExprKind::Try(e)
+        | ExprKind::Return(Some(e)) => expr_uses_name(e, name),
+        ExprKind::Return(None) => false,
+        ExprKind::Tuple(es) | ExprKind::Array(es) => any(es),
+        ExprKind::ArrayRepeat { len, value } => {
+            expr_uses_name(len, name) || expr_uses_name(value, name)
+        }
+        ExprKind::Struct { fields, base, .. } => {
+            fields.iter().any(|f| match &f.value {
+                Some(v) => expr_uses_name(v, name),
+                None => f.name.name == name,
+            }) || base.as_ref().is_some_and(|b| expr_uses_name(b, name))
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+            expr_uses_name(a, name) || expr_uses_name(b, name)
+        }
+        ExprKind::Range { lo, hi, .. } => {
+            lo.as_ref().is_some_and(|e| expr_uses_name(e, name))
+                || hi.as_ref().is_some_and(|e| expr_uses_name(e, name))
+        }
+        ExprKind::Call(callee, args) => expr_uses_name(callee, name) || any(args),
+        ExprKind::MethodCall { receiver, args, .. } => expr_uses_name(receiver, name) || any(args),
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => block_uses_name(b, name),
+        ExprKind::If { cond, then, else_ } => {
+            cond_uses_name(cond, name)
+                || block_uses_name(then, name)
+                || else_.as_ref().is_some_and(|e| expr_uses_name(e, name))
+        }
+        ExprKind::Match(scrutinee, arms) => {
+            expr_uses_name(scrutinee, name)
+                || arms.iter().any(|a| {
+                    a.guard.as_ref().is_some_and(|g| expr_uses_name(g, name))
+                        || expr_uses_name(&a.body, name)
+                })
+        }
+        ExprKind::Loop(_, b) => block_uses_name(b, name),
+        ExprKind::While(_, cond, b) => cond_uses_name(cond, name) || block_uses_name(b, name),
+        ExprKind::For { iter, body, .. } => {
+            expr_uses_name(iter, name) || block_uses_name(body, name)
+        }
+        ExprKind::Closure { body, .. } => expr_uses_name(body, name),
+    }
+}
+
+fn cond_uses_name(cond: &Cond, name: &str) -> bool {
+    match cond {
+        Cond::Expr(e) => expr_uses_name(e, name),
+        Cond::Let(_, e) => expr_uses_name(e, name),
+    }
+}
+
+fn block_uses_name(block: &Block, name: &str) -> bool {
+    block.stmts.iter().any(|s| match &s.kind {
+        StmtKind::Let { init, .. } => init.as_ref().is_some_and(|e| expr_uses_name(e, name)),
+        StmtKind::Const(c) => expr_uses_name(&c.value, name),
+        StmtKind::Expr { expr, .. } => expr_uses_name(expr, name),
+    }) || block.tail.as_ref().is_some_and(|e| expr_uses_name(e, name))
+}
+
 /// The name a single-segment path refers to, if the path is one plain name.
 fn single_segment(p: &Path) -> Option<&Ident> {
     match p.segments.as_slice() {
@@ -710,6 +965,28 @@ fn collect_pat_names(pat: &Pat, out: &mut Vec<String>) {
             }
         }
         PatKind::Paren(p) => collect_pat_names(p, out),
+        PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } | PatKind::Path(_) => {}
+    }
+}
+
+/// Collects the names a pattern binds, each with whether it is `mut`.
+fn collect_pat_bindings(pat: &Pat, out: &mut Vec<(String, bool)>) {
+    match &pat.kind {
+        PatKind::Name { mutable, name } => out.push((name.name.clone(), *mutable)),
+        PatKind::TupleStruct(_, pats) | PatKind::Tuple(pats) | PatKind::Or(pats) => {
+            for p in pats {
+                collect_pat_bindings(p, out);
+            }
+        }
+        PatKind::Struct { fields, .. } => {
+            for f in fields {
+                match &f.pat {
+                    Some(p) => collect_pat_bindings(p, out),
+                    None => out.push((f.name.name.clone(), false)),
+                }
+            }
+        }
+        PatKind::Paren(p) => collect_pat_bindings(p, out),
         PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } | PatKind::Path(_) => {}
     }
 }
@@ -862,5 +1139,68 @@ mod tests {
     #[test]
     fn an_alias_of_a_real_type_is_fine() {
         assert!(errors("struct T {}\nalias A = T;\n").is_empty());
+    }
+
+    #[test]
+    fn assigning_a_non_mut_binding_is_an_error() {
+        let e = errors("fn main() {\n    let n = 1;\n    n = 2;\n}\n");
+        assert_eq!(e, ["`n` is not mutable, so it cannot be assigned"]);
+    }
+
+    #[test]
+    fn assigning_a_mut_binding_is_fine() {
+        assert!(errors("fn main() {\n    let mut n = 1;\n    n = 2;\n    n = 3;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_second_assignment_to_a_deferred_binding_is_an_error() {
+        let e = errors("fn main() {\n    let x;\n    x = 1;\n    x = 2;\n}\n");
+        assert_eq!(e, ["`x` is assigned twice, but it is not mutable"]);
+    }
+
+    #[test]
+    fn a_deferred_binding_assigned_once_per_branch_is_fine() {
+        assert!(
+            errors(
+                "fn f(n: i32) {\n    let label;\n    if n > 0 { label = 1; } else { label = 2; }\n    print(label);\n}\n"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_shadowing_let_that_ignores_the_old_binding_is_an_error() {
+        let e = errors("fn main() {\n    let i = 1;\n    let i = 0;\n    print(i);\n}\n");
+        assert_eq!(
+            e,
+            ["`i` hides another `i`, and the new value does not use it"]
+        );
+    }
+
+    #[test]
+    fn a_shadowing_let_that_uses_the_old_binding_is_fine() {
+        assert!(
+            errors("fn main() {\n    let i = 1;\n    let i = i + 1;\n    print(i);\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn shadowing_in_a_nested_scope_is_fine() {
+        assert!(
+            errors("fn main() {\n    let i = 1;\n    { let i = 0; print(i); }\n    print(i);\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn assigning_a_pattern_binding_is_left_to_a_later_stage() {
+        // `count` may name a mutable place behind `&mut`, which needs types.
+        assert!(
+            errors(
+                "fn bump(s: &mut State) {\n    match s {\n        State::Running(count) => count += 1,\n        _ => {},\n    }\n}\n"
+            )
+            .is_empty()
+        );
     }
 }
