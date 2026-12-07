@@ -1,0 +1,279 @@
+//! Type checking (after name resolution).
+//!
+//! The stage carries a small, partial type model: enough to decide the rules it holds and
+//! no more. An expression it cannot type is `Unknown`, and an `Unknown` never raises an
+//! error, so a valid program is never rejected before the stage is complete.
+//!
+//! First rule (2.1): a block-like expression used as a statement, whose value is not
+//! `void`, and which is not the last expression of its block, must end with `;`.
+
+use crate::ast::*;
+use crate::diag::Diagnostic;
+
+/// Type-checks a file, returning the errors found.
+pub fn check_types(file: &File) -> Vec<Diagnostic> {
+    let mut c = Checker { diags: Vec::new() };
+    for item in &file.items {
+        if let ItemKind::Fn(f) = &item.kind
+            && let Some(body) = &f.body
+        {
+            c.block(body);
+        }
+    }
+    c.diags
+}
+
+/// A type, as far as this stage infers it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ty {
+    Int,
+    Float,
+    Bool,
+    Char,
+    Str,
+    Void,
+    /// Not inferred: carries no claim, so no rule fires on it.
+    Unknown,
+}
+
+impl Ty {
+    /// The name the reference writes for this type, when it has a definite one.
+    fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Ty::Int => "i32",
+            Ty::Float => "f64",
+            Ty::Bool => "bool",
+            Ty::Char => "char",
+            Ty::Str => "str",
+            Ty::Void => "void",
+            Ty::Unknown => return None,
+        })
+    }
+}
+
+struct Checker {
+    diags: Vec<Diagnostic>,
+}
+
+impl Checker {
+    /// Walks a block, checking each statement and recursing into nested blocks.
+    fn block(&mut self, block: &Block) {
+        let n = block.stmts.len();
+        for (i, stmt) in block.stmts.iter().enumerate() {
+            if let StmtKind::Expr { expr, semi } = &stmt.kind {
+                // The statement is the block's last expression when it is the final
+                // statement, has no `;`, and no tail follows it.
+                let is_last_expr = i + 1 == n && !semi && block.tail.is_none();
+                if !semi && !is_last_expr && expr.kind.is_block_like() {
+                    self.block_value_as_statement(expr);
+                }
+                self.walk(expr);
+            } else if let StmtKind::Let { init, .. } = &stmt.kind {
+                if let Some(init) = init {
+                    self.walk(init);
+                }
+            } else if let StmtKind::Const(c) = &stmt.kind {
+                self.walk(&c.value);
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.walk(tail);
+        }
+    }
+
+    /// Reports a block-like expression, used as a non-final statement, that has a value (2.1).
+    fn block_value_as_statement(&mut self, expr: &Expr) {
+        let Some(name) = ty(expr).name() else { return };
+        if name == "void" {
+            return;
+        }
+        let kw = block_like_keyword(&expr.kind);
+        self.diags.push(
+            Diagnostic::error(
+                expr.span,
+                format!(
+                    "this `{kw}` has type `{name}` and is not the last expression of its block"
+                ),
+            )
+            .with_help("end it with `;`"),
+        );
+    }
+
+    /// Recurses into the blocks nested inside an expression, so the rule reaches them too.
+    fn walk(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Loop(_, b) => self.block(b),
+            ExprKind::If { cond, then, else_ } => {
+                self.walk_cond(cond);
+                self.block(then);
+                if let Some(e) = else_ {
+                    self.walk(e);
+                }
+            }
+            ExprKind::While(_, cond, b) => {
+                self.walk_cond(cond);
+                self.block(b);
+            }
+            ExprKind::For { iter, body, .. } => {
+                self.walk(iter);
+                self.block(body);
+            }
+            ExprKind::Match(scrutinee, arms) => {
+                self.walk(scrutinee);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        self.walk(g);
+                    }
+                    self.walk(&arm.body);
+                }
+            }
+            ExprKind::Closure { body, .. } => self.walk(body),
+            ExprKind::Paren(e)
+            | ExprKind::Unary(_, e)
+            | ExprKind::Cast(e, _)
+            | ExprKind::Field(e, _)
+            | ExprKind::TupleField(e, _, _)
+            | ExprKind::Try(e)
+            | ExprKind::Return(Some(e)) => self.walk(e),
+            ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+                self.walk(a);
+                self.walk(b);
+            }
+            ExprKind::Call(callee, args) => {
+                self.walk(callee);
+                args.iter().for_each(|a| self.walk(a));
+            }
+            ExprKind::MethodCall { receiver, args, .. } => {
+                self.walk(receiver);
+                args.iter().for_each(|a| self.walk(a));
+            }
+            ExprKind::Tuple(es) | ExprKind::Array(es) => es.iter().for_each(|e| self.walk(e)),
+            ExprKind::ArrayRepeat { len, value } => {
+                self.walk(len);
+                self.walk(value);
+            }
+            ExprKind::Struct { fields, base, .. } => {
+                for f in fields {
+                    if let Some(v) = &f.value {
+                        self.walk(v);
+                    }
+                }
+                if let Some(base) = base {
+                    self.walk(base);
+                }
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                if let Some(lo) = lo {
+                    self.walk(lo);
+                }
+                if let Some(hi) = hi {
+                    self.walk(hi);
+                }
+            }
+            ExprKind::Lit(_)
+            | ExprKind::Format(_)
+            | ExprKind::Path(_)
+            | ExprKind::SelfValue
+            | ExprKind::Return(None)
+            | ExprKind::Break(_)
+            | ExprKind::Continue(_) => {}
+        }
+    }
+
+    fn walk_cond(&mut self, cond: &Cond) {
+        match cond {
+            Cond::Expr(e) | Cond::Let(_, e) => self.walk(e),
+        }
+    }
+}
+
+/// The value type of an expression, as far as this stage infers it.
+fn ty(expr: &Expr) -> Ty {
+    match &expr.kind {
+        ExprKind::Lit(l) => match l {
+            Lit::Int { .. } => Ty::Int,
+            Lit::Float { .. } => Ty::Float,
+            Lit::Bool(_) => Ty::Bool,
+            Lit::Char(_) => Ty::Char,
+            Lit::Str(_) => Ty::Str,
+            Lit::Void => Ty::Void,
+        },
+        ExprKind::Paren(e) => ty(e),
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => block_value(b),
+        ExprKind::If { then, else_, .. } => {
+            // An `if` has a value only with an `else`; both arms must agree.
+            let Some(else_) = else_ else { return Ty::Void };
+            let t = block_value(then);
+            let e = ty(else_);
+            if t == e { t } else { Ty::Unknown }
+        }
+        _ => Ty::Unknown,
+    }
+}
+
+/// The value of a block: its tail expression, or `void` when it ends in a statement.
+fn block_value(block: &Block) -> Ty {
+    match &block.tail {
+        Some(tail) => ty(tail),
+        None => Ty::Void,
+    }
+}
+
+/// The keyword that introduces a block-like expression.
+fn block_like_keyword(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::If { .. } => "if",
+        ExprKind::Match(..) => "match",
+        ExprKind::Loop(..) => "loop",
+        ExprKind::While(..) => "while",
+        ExprKind::For { .. } => "for",
+        ExprKind::Unsafe(_) => "unsafe",
+        _ => "block",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_types;
+    use crate::parse;
+
+    fn errors(src: &str) -> Vec<String> {
+        let parsed = parse(src).expect("parses");
+        check_types(&parsed.file)
+            .into_iter()
+            .map(|d| d.message)
+            .collect()
+    }
+
+    #[test]
+    fn a_valued_if_as_a_non_final_statement_is_an_error() {
+        let e =
+            errors("fn run(flag: bool) {\n    if flag { 1 } else { 2 }\n    print(\"done\");\n}\n");
+        assert_eq!(
+            e,
+            ["this `if` has type `i32` and is not the last expression of its block"]
+        );
+    }
+
+    #[test]
+    fn a_void_if_as_a_statement_is_fine() {
+        assert!(
+            errors("fn run(flag: bool) {\n    if flag { work(); }\n    done();\n}\n").is_empty()
+        );
+    }
+
+    #[test]
+    fn a_valued_if_ended_with_a_semicolon_is_fine() {
+        assert!(
+            errors("fn run(flag: bool) {\n    if flag { 1 } else { 2 };\n    done();\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_valued_if_as_the_last_expression_is_fine() {
+        assert!(
+            errors("fn run(flag: bool) -> i32 {\n    if flag { 1 } else { 2 }\n}\n").is_empty()
+        );
+    }
+}
