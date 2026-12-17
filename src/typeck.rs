@@ -34,6 +34,7 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
     let mut c = Checker {
         diags: Vec::new(),
         structs,
+        env: Vec::new(),
     };
     for item in &file.items {
         if let ItemKind::Fn(f) = &item.kind
@@ -46,7 +47,7 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
 }
 
 /// A type, as far as this stage infers it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Ty {
     Int,
     Float,
@@ -54,13 +55,14 @@ enum Ty {
     Char,
     Str,
     Void,
+    Tuple(Vec<Ty>),
     /// Not inferred: carries no claim, so no rule fires on it.
     Unknown,
 }
 
 impl Ty {
-    /// The name the reference writes for this type, when it has a definite one.
-    fn name(self) -> Option<&'static str> {
+    /// The scalar name the reference writes for this type, when it has a definite one.
+    fn name(&self) -> Option<&'static str> {
         Some(match self {
             Ty::Int => "i32",
             Ty::Float => "f64",
@@ -68,45 +70,69 @@ impl Ty {
             Ty::Char => "char",
             Ty::Str => "str",
             Ty::Void => "void",
-            Ty::Unknown => return None,
+            Ty::Tuple(_) | Ty::Unknown => return None,
         })
+    }
+
+    /// The type written out, when every part has a definite name (`(i32, i32)`).
+    fn written(&self) -> Option<String> {
+        match self {
+            Ty::Tuple(elems) => {
+                let parts: Option<Vec<&str>> = elems.iter().map(|e| e.name()).collect();
+                Some(format!("({})", parts?.join(", ")))
+            }
+            other => other.name().map(|n| n.to_string()),
+        }
     }
 }
 
 struct Checker {
     diags: Vec<Diagnostic>,
     structs: HashMap<String, Vec<String>>,
+    /// Variable types in scope, innermost last, for the rules that need them.
+    env: Vec<HashMap<String, Ty>>,
 }
 
 impl Checker {
     /// Walks a block, checking each statement and recursing into nested blocks.
     fn block(&mut self, block: &Block) {
         let n = block.stmts.len();
+        self.env.push(HashMap::new());
         for (i, stmt) in block.stmts.iter().enumerate() {
-            if let StmtKind::Expr { expr, semi } = &stmt.kind {
-                // The statement is the block's last expression when it is the final
-                // statement, has no `;`, and no tail follows it.
-                let is_last_expr = i + 1 == n && !semi && block.tail.is_none();
-                if !semi && !is_last_expr && expr.kind.is_block_like() {
-                    self.block_value_as_statement(expr);
+            match &stmt.kind {
+                StmtKind::Expr { expr, semi } => {
+                    // The statement is the block's last expression when it is the final
+                    // statement, has no `;`, and no tail follows it.
+                    let is_last_expr = i + 1 == n && !semi && block.tail.is_none();
+                    if !semi && !is_last_expr && expr.kind.is_block_like() {
+                        self.block_value_as_statement(expr);
+                    }
+                    self.walk(expr);
                 }
-                self.walk(expr);
-            } else if let StmtKind::Let { init, .. } = &stmt.kind {
-                if let Some(init) = init {
-                    self.walk(init);
+                StmtKind::Let { pat, init, .. } => {
+                    if let Some(init) = init {
+                        self.walk(init);
+                        // Bind a simple name to the initialiser's type, for later rules.
+                        if let PatKind::Name { name, .. } = &pat.kind {
+                            let t = self.ty(init);
+                            self.bind(name.name.clone(), t);
+                        }
+                    }
                 }
-            } else if let StmtKind::Const(c) = &stmt.kind {
-                self.walk(&c.value);
+                StmtKind::Const(c) => self.walk(&c.value),
             }
         }
         if let Some(tail) = &block.tail {
             self.walk(tail);
         }
+        self.env.pop();
     }
 
     /// Reports a block-like expression, used as a non-final statement, that has a value (2.1).
     fn block_value_as_statement(&mut self, expr: &Expr) {
-        let Some(name) = ty(expr).name() else { return };
+        let Some(name) = self.ty(expr).name() else {
+            return;
+        };
         if name == "void" {
             return;
         }
@@ -165,7 +191,7 @@ impl Checker {
                 self.walk_cond(cond);
                 if else_.is_none()
                     && let Some(tail) = &then.tail
-                    && let Some(name) = ty(tail).name()
+                    && let Some(name) = self.ty(tail).name()
                     && name != "void"
                 {
                     self.diags.push(
@@ -215,11 +241,14 @@ impl Checker {
                 }
             }
             ExprKind::Closure { body, .. } => self.walk(body),
+            ExprKind::TupleField(e, index, span) => {
+                self.walk(e);
+                self.tuple_index(e, *index, *span);
+            }
             ExprKind::Paren(e)
             | ExprKind::Unary(_, e)
             | ExprKind::Cast(e, _)
             | ExprKind::Field(e, _)
-            | ExprKind::TupleField(e, _, _)
             | ExprKind::Try(e)
             | ExprKind::Return(Some(e)) => self.walk(e),
             ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
@@ -273,37 +302,81 @@ impl Checker {
             Cond::Expr(e) | Cond::Let(_, e) => self.walk(e),
         }
     }
-}
 
-/// The value type of an expression, as far as this stage infers it.
-fn ty(expr: &Expr) -> Ty {
-    match &expr.kind {
-        ExprKind::Lit(l) => match l {
-            Lit::Int { .. } => Ty::Int,
-            Lit::Float { .. } => Ty::Float,
-            Lit::Bool(_) => Ty::Bool,
-            Lit::Char(_) => Ty::Char,
-            Lit::Str(_) => Ty::Str,
-            Lit::Void => Ty::Void,
-        },
-        ExprKind::Paren(e) => ty(e),
-        ExprKind::Block(b) | ExprKind::Unsafe(b) => block_value(b),
-        ExprKind::If { then, else_, .. } => {
-            // An `if` has a value only with an `else`; both arms must agree.
-            let Some(else_) = else_ else { return Ty::Void };
-            let t = block_value(then);
-            let e = ty(else_);
-            if t == e { t } else { Ty::Unknown }
+    /// Binds a variable's type in the innermost scope.
+    fn bind(&mut self, name: String, t: Ty) {
+        if let Some(scope) = self.env.last_mut() {
+            scope.insert(name, t);
         }
-        _ => Ty::Unknown,
     }
-}
 
-/// The value of a block: its tail expression, or `void` when it ends in a statement.
-fn block_value(block: &Block) -> Ty {
-    match &block.tail {
-        Some(tail) => ty(tail),
-        None => Ty::Void,
+    /// The type of a variable in scope, searching innermost first.
+    fn lookup(&self, name: &str) -> Ty {
+        self.env
+            .iter()
+            .rev()
+            .find_map(|s| s.get(name).cloned())
+            .unwrap_or(Ty::Unknown)
+    }
+
+    /// The value type of an expression, as far as this stage infers it.
+    fn ty(&self, expr: &Expr) -> Ty {
+        match &expr.kind {
+            ExprKind::Lit(l) => match l {
+                Lit::Int { .. } => Ty::Int,
+                Lit::Float { .. } => Ty::Float,
+                Lit::Bool(_) => Ty::Bool,
+                Lit::Char(_) => Ty::Char,
+                Lit::Str(_) => Ty::Str,
+                Lit::Void => Ty::Void,
+            },
+            ExprKind::Paren(e) => self.ty(e),
+            ExprKind::Tuple(es) => Ty::Tuple(es.iter().map(|e| self.ty(e)).collect()),
+            ExprKind::Path(p) => match p.segments.as_slice() {
+                [seg] if seg.args.is_none() => self.lookup(&seg.name.name),
+                _ => Ty::Unknown,
+            },
+            ExprKind::Block(b) | ExprKind::Unsafe(b) => self.block_value(b),
+            ExprKind::If { then, else_, .. } => {
+                // An `if` has a value only with an `else`; both arms must agree.
+                let Some(else_) = else_ else { return Ty::Void };
+                let t = self.block_value(then);
+                let e = self.ty(else_);
+                if t == e { t } else { Ty::Unknown }
+            }
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// The value of a block: its tail expression, or `void` when it ends in a statement.
+    fn block_value(&self, block: &Block) -> Ty {
+        match &block.tail {
+            Some(tail) => self.ty(tail),
+            None => Ty::Void,
+        }
+    }
+
+    /// An index into a tuple is within its arity (5.3).
+    fn tuple_index(&mut self, recv: &Expr, index: u32, span: crate::diag::Span) {
+        let Ty::Tuple(elems) = self.ty(recv) else {
+            return;
+        };
+        if (index as usize) < elems.len() {
+            return;
+        }
+        let Ty::Tuple(ref t) = self.ty(recv) else {
+            return;
+        };
+        let Some(written) = Ty::Tuple(t.clone()).written() else {
+            return; // Some element has no definite name; leave it to full inference.
+        };
+        self.diags.push(Diagnostic::error(
+            span,
+            format!(
+                "`{written}` has {} elements, and index {index} is out of range",
+                elems.len()
+            ),
+        ));
     }
 }
 
@@ -443,5 +516,24 @@ mod tests {
             errors("fn f(n: i32) -> i32 {\n    match n {\n        _ if n > 0 => 1,\n        _ => 2,\n    }\n}\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_tuple_index_out_of_range_is_an_error() {
+        let e = errors("fn main() {\n    let pair = (1, 2);\n    let z = pair.2;\n}\n");
+        assert_eq!(
+            e,
+            ["`(i32, i32)` has 2 elements, and index 2 is out of range"]
+        );
+    }
+
+    #[test]
+    fn a_tuple_index_in_range_is_fine() {
+        assert!(errors("fn main() {\n    let pair = (1, 2);\n    let z = pair.1;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_tuple_index_on_an_unknown_value_is_left_alone() {
+        assert!(errors("fn f(p: Thing) {\n    let z = p.9;\n}\n").is_empty());
     }
 }

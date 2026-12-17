@@ -775,7 +775,7 @@ fn main() {
 ```
 
 ```ofan
-# error: `(i32, i32)` has 2 elements, index 2 is out of range
+# error: `(i32, i32)` has 2 elements, and index 2 is out of range
 fn main() {
     let pair = (1, 2);
     let z = pair.2;
