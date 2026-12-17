@@ -8,6 +8,9 @@
 //! `void`, and which is not the last expression of its block, must end with `;`.
 //!
 //! Rule 5.4: a struct literal of an in-file struct names every field or ends with `..base`.
+//!
+//! Rule 5.1: an `if` without `else` has type `void`, so a then-branch that produces a
+//! value needs an `else`.
 
 use std::collections::HashMap;
 
@@ -158,6 +161,21 @@ impl Checker {
             ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Loop(_, b) => self.block(b),
             ExprKind::If { cond, then, else_ } => {
                 self.walk_cond(cond);
+                if else_.is_none()
+                    && let Some(tail) = &then.tail
+                    && let Some(name) = ty(tail).name()
+                    && name != "void"
+                {
+                    self.diags.push(
+                        Diagnostic::error(
+                            tail.span,
+                            format!(
+                                "this branch has type `{name}`, and an `if` without `else` has type `void`"
+                            ),
+                        )
+                        .with_help("add an `else` branch"),
+                    );
+                }
                 self.block(then);
                 if let Some(e) = else_ {
                     self.walk(e);
@@ -361,5 +379,24 @@ mod tests {
     #[test]
     fn a_literal_of_an_unknown_struct_is_left_alone() {
         assert!(errors("fn main() {\n    let p = Outside { x = 1 };\n}\n").is_empty());
+    }
+
+    #[test]
+    fn an_if_without_else_whose_branch_has_a_value_is_an_error() {
+        let e = errors("fn main() {\n    if true { 5 }\n    done();\n}\n");
+        assert_eq!(
+            e,
+            ["this branch has type `i32`, and an `if` without `else` has type `void`"]
+        );
+    }
+
+    #[test]
+    fn an_if_without_else_whose_branch_is_void_is_fine() {
+        assert!(errors("fn main() {\n    if true { work(); }\n    done();\n}\n").is_empty());
+    }
+
+    #[test]
+    fn an_if_with_else_is_fine() {
+        assert!(errors("fn main() -> i32 {\n    if true { 5 } else { 6 }\n}\n").is_empty());
     }
 }
