@@ -13,6 +13,10 @@
 //! value needs an `else`.
 //!
 //! Rule 5.8: a `match` arm after a catch-all `_` without a guard is unreachable.
+//!
+//! Rule 5.3: a tuple index is within the tuple's arity.
+//!
+//! Rule 5.2: floats have no `%` operator.
 
 use std::collections::HashMap;
 
@@ -251,7 +255,19 @@ impl Checker {
             | ExprKind::Field(e, _)
             | ExprKind::Try(e)
             | ExprKind::Return(Some(e)) => self.walk(e),
-            ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::Binary(op, a, b) => {
+                self.walk(a);
+                self.walk(b);
+                // `%` on two floats: floats have no remainder operator (5.2).
+                if *op == BinOp::Rem && self.ty(a) == Ty::Float && self.ty(b) == Ty::Float {
+                    self.diags.push(
+                        Diagnostic::error(expr.span, "floats have no `%` operator").with_help(
+                            "a float has `.fmod(y)` for the remainder with the sign of the dividend",
+                        ),
+                    );
+                }
+            }
+            ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
                 self.walk(a);
                 self.walk(b);
             }
@@ -331,6 +347,11 @@ impl Checker {
                 Lit::Void => Ty::Void,
             },
             ExprKind::Paren(e) => self.ty(e),
+            // Negation keeps a numeric operand's type, so `-7.5` is a float.
+            ExprKind::Unary(UnOp::Neg | UnOp::WrapNeg | UnOp::SatNeg, e) => match self.ty(e) {
+                t @ (Ty::Int | Ty::Float) => t,
+                _ => Ty::Unknown,
+            },
             ExprKind::Tuple(es) => Ty::Tuple(es.iter().map(|e| self.ty(e)).collect()),
             ExprKind::Path(p) => match p.segments.as_slice() {
                 [seg] if seg.args.is_none() => self.lookup(&seg.name.name),
@@ -535,5 +556,21 @@ mod tests {
     #[test]
     fn a_tuple_index_on_an_unknown_value_is_left_alone() {
         assert!(errors("fn f(p: Thing) {\n    let z = p.9;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_remainder_of_two_floats_is_an_error() {
+        let e = errors("fn main() {\n    let r = -7.5 % 2.0;\n}\n");
+        assert_eq!(e, ["floats have no `%` operator"]);
+    }
+
+    #[test]
+    fn a_remainder_of_two_integers_is_fine() {
+        assert!(errors("fn main() {\n    let r = 7 % 2;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_remainder_with_an_unknown_operand_is_left_alone() {
+        assert!(errors("fn f(x: Thing) {\n    let r = x % 2.0;\n}\n").is_empty());
     }
 }
