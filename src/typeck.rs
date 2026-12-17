@@ -19,6 +19,8 @@
 //! Rule 5.2: floats have no `%` operator.
 //!
 //! Rule 5.6: a `str` is not iterated directly.
+//!
+//! Rule 7.5: a `?` in a `main` that returns `void` has no `Checked` to carry the error.
 
 use std::collections::HashMap;
 
@@ -47,6 +49,18 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
             && let Some(body) = &f.body
         {
             c.block(body);
+            // A `?` in a `main` that returns `void` (an absent return type) has no
+            // `Checked` to carry the error into (7.5).
+            if f.name.name == "main" && f.ret.is_none() {
+                let mut tries = Vec::new();
+                find_try(body, &mut tries);
+                for span in tries {
+                    c.diags.push(
+                        Diagnostic::error(span, "`?` in a `main` that returns `void`")
+                            .with_help("`fn main() -> Checked<void, AnyError> { ... Ok(void) }`"),
+                    );
+                }
+            }
         }
     }
     c.diags
@@ -411,6 +425,115 @@ impl Checker {
     }
 }
 
+/// Collects the span of every `?` in a block that belongs to this function: it does not
+/// enter a closure, whose `?` propagates to the closure's own result.
+fn find_try(block: &Block, out: &mut Vec<crate::diag::Span>) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { init, .. } => {
+                if let Some(e) = init {
+                    find_try_expr(e, out);
+                }
+            }
+            StmtKind::Const(c) => find_try_expr(&c.value, out),
+            StmtKind::Expr { expr, .. } => find_try_expr(expr, out),
+        }
+    }
+    if let Some(tail) = &block.tail {
+        find_try_expr(tail, out);
+    }
+}
+
+fn find_try_expr(expr: &Expr, out: &mut Vec<crate::diag::Span>) {
+    match &expr.kind {
+        ExprKind::Try(e) => {
+            out.push(expr.span);
+            find_try_expr(e, out);
+        }
+        // A closure's `?` belongs to the closure, not the enclosing function.
+        ExprKind::Closure { .. } => {}
+        ExprKind::Paren(e)
+        | ExprKind::Unary(_, e)
+        | ExprKind::Cast(e, _)
+        | ExprKind::Field(e, _)
+        | ExprKind::TupleField(e, _, _)
+        | ExprKind::Return(Some(e)) => find_try_expr(e, out),
+        ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) | ExprKind::Index(a, b) => {
+            find_try_expr(a, out);
+            find_try_expr(b, out);
+        }
+        ExprKind::Call(callee, args) => {
+            find_try_expr(callee, out);
+            args.iter().for_each(|a| find_try_expr(a, out));
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            find_try_expr(receiver, out);
+            args.iter().for_each(|a| find_try_expr(a, out));
+        }
+        ExprKind::Tuple(es) | ExprKind::Array(es) => es.iter().for_each(|e| find_try_expr(e, out)),
+        ExprKind::ArrayRepeat { len, value } => {
+            find_try_expr(len, out);
+            find_try_expr(value, out);
+        }
+        ExprKind::Struct { fields, base, .. } => {
+            for f in fields {
+                if let Some(v) = &f.value {
+                    find_try_expr(v, out);
+                }
+            }
+            if let Some(base) = base {
+                find_try_expr(base, out);
+            }
+        }
+        ExprKind::Range { lo, hi, .. } => {
+            if let Some(lo) = lo {
+                find_try_expr(lo, out);
+            }
+            if let Some(hi) = hi {
+                find_try_expr(hi, out);
+            }
+        }
+        ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Loop(_, b) => find_try(b, out),
+        ExprKind::If { cond, then, else_ } => {
+            find_try_cond(cond, out);
+            find_try(then, out);
+            if let Some(e) = else_ {
+                find_try_expr(e, out);
+            }
+        }
+        ExprKind::While(_, cond, b) => {
+            find_try_cond(cond, out);
+            find_try(b, out);
+        }
+        ExprKind::For { iter, body, .. } => {
+            find_try_expr(iter, out);
+            find_try(body, out);
+        }
+        ExprKind::Match(scrutinee, arms) => {
+            find_try_expr(scrutinee, out);
+            for arm in arms {
+                if let Some(g) = &arm.guard {
+                    find_try_expr(g, out);
+                }
+                find_try_expr(&arm.body, out);
+            }
+        }
+        ExprKind::Lit(_)
+        | ExprKind::Format(_)
+        | ExprKind::Path(_)
+        | ExprKind::SelfValue
+        | ExprKind::Return(None)
+        | ExprKind::Break(_)
+        | ExprKind::Continue(_) => {}
+    }
+}
+
+fn find_try_cond(cond: &Cond, out: &mut Vec<crate::diag::Span>) {
+    match cond {
+        Cond::Expr(e) | Cond::Let(_, e) => find_try_expr(e, out),
+    }
+}
+
 /// The keyword that introduces a block-like expression.
 fn block_like_keyword(kind: &ExprKind) -> &'static str {
     match kind {
@@ -593,5 +716,21 @@ mod tests {
     #[test]
     fn iterating_a_non_str_is_left_alone() {
         assert!(errors("fn f(xs: Vec<i32>) {\n    for x in xs { print(x); }\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_try_in_a_void_main_is_an_error() {
+        let e = errors("fn main() {\n    let n = \"7\".parse::<i32>()?;\n}\n");
+        assert_eq!(e, ["`?` in a `main` that returns `void`"]);
+    }
+
+    #[test]
+    fn a_try_in_a_non_main_function_is_left_alone() {
+        assert!(errors("fn load() {\n    let n = read()?;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_try_in_a_closure_inside_void_main_is_left_alone() {
+        assert!(errors("fn main() {\n    let f = fn() read()?;\n}\n").is_empty());
     }
 }
