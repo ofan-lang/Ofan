@@ -35,6 +35,8 @@
 //! Rule 2.3 (local vs module): a local may not take the name a scope uses as the start of
 //! a path (`json::parse`), because that name is a module or dependency.
 //!
+//! Rule 5.5: a local may not take the name of an enclosing loop label.
+//!
 //! Rule 3.5: `as` does not convert into an enum; a cast whose target names a declared enum
 //! is an error.
 
@@ -51,6 +53,7 @@ pub fn resolve(file: &File) -> Vec<Diagnostic> {
         items: HashSet::new(),
         module_heads: HashSet::new(),
         enums: HashSet::new(),
+        labels: Vec::new(),
     };
     r.declarations(file);
     for item in &file.items {
@@ -117,6 +120,8 @@ struct Resolver {
     module_heads: HashSet<String>,
     /// The enums declared in the file: a cast into one of these is an error (3.5).
     enums: HashSet<String>,
+    /// The loop labels in scope: a local may not take an enclosing label's name (5.5).
+    labels: Vec<String>,
 }
 
 impl Resolver {
@@ -536,6 +541,15 @@ impl Resolver {
                     collect_pat_bindings(pat, &mut bindings);
                     for (name, mutable) in bindings {
                         self.shadow_check(&name, pat.span, init.as_ref());
+                        if self.labels.contains(&name) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    pat.span,
+                                    format!("`{name}` is the name of the enclosing label"),
+                                )
+                                .with_help("choose another name for the variable"),
+                            );
+                        }
                         if self.module_heads.contains(&name) {
                             self.diags.push(
                                 Diagnostic::error(
@@ -599,6 +613,18 @@ impl Resolver {
                 )
                 .with_help(format!("choose another name for the second `{name}`")),
             );
+        }
+    }
+
+    /// Runs `f` with `label`, if any, added as an enclosing loop label (5.5).
+    fn with_label(&mut self, label: &Option<Ident>, f: impl FnOnce(&mut Self)) {
+        let pushed = label.is_some();
+        if let Some(l) = label {
+            self.labels.push(l.name.clone());
+        }
+        f(self);
+        if pushed {
+            self.labels.pop();
         }
     }
 
@@ -733,18 +759,23 @@ impl Resolver {
                 }
                 self.merge_branches(&snap, &afters);
             }
-            ExprKind::Loop(_, b) => self.block(b),
-            ExprKind::While(_, cond, b) => {
+            ExprKind::Loop(label, b) => {
+                self.with_label(label, |r| r.block(b));
+            }
+            ExprKind::While(label, cond, b) => {
                 let bound = self.cond(cond);
-                self.block_with(b, bound);
+                self.with_label(label, |r| r.block_with(b, bound));
             }
             ExprKind::For {
-                pat, iter, body, ..
+                label,
+                pat,
+                iter,
+                body,
             } => {
                 self.expr(iter);
                 let mut bound = Vec::new();
                 collect_pat_bindings(pat, &mut bound);
-                self.block_with(body, bound);
+                self.with_label(label, |r| r.block_with(body, bound));
             }
             ExprKind::Closure { params, body, .. } => {
                 let mut bound = Vec::new();
@@ -1798,6 +1829,19 @@ mod tests {
         assert!(
             errors("enum Color { Red, Blue }\nfn f() {\n    let color = Color::Red;\n    use_it(color);\n}\n")
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_local_named_like_an_enclosing_label_is_an_error() {
+        let e = errors("fn main() {\n    rows: for r in grid { let rows = 2; }\n}\n");
+        assert_eq!(e, ["`rows` is the name of the enclosing label"]);
+    }
+
+    #[test]
+    fn a_local_outside_a_label_is_fine() {
+        assert!(
+            errors("fn main() {\n    let rows = 2;\n    for r in grid { done(); }\n}\n").is_empty()
         );
     }
 
