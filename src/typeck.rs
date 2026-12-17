@@ -11,6 +11,8 @@
 //!
 //! Rule 5.1: an `if` without `else` has type `void`, so a then-branch that produces a
 //! value needs an `else`.
+//!
+//! Rule 5.8: a `match` arm after a catch-all `_` without a guard is unreachable.
 
 use std::collections::HashMap;
 
@@ -191,6 +193,20 @@ impl Checker {
             }
             ExprKind::Match(scrutinee, arms) => {
                 self.walk(scrutinee);
+                // An arm after a catch-all `_` without a guard can never run (5.8).
+                let mut seen_catch_all = false;
+                for arm in arms {
+                    if seen_catch_all {
+                        self.diags.push(Diagnostic::error(
+                            arm.pat.span,
+                            "this arm is unreachable: the arm `_` before it matches every value",
+                        ));
+                        break;
+                    }
+                    if matches!(arm.pat.kind, PatKind::Wild) && arm.guard.is_none() {
+                        seen_catch_all = true;
+                    }
+                }
                 for arm in arms {
                     if let Some(g) = &arm.guard {
                         self.walk(g);
@@ -398,5 +414,34 @@ mod tests {
     #[test]
     fn an_if_with_else_is_fine() {
         assert!(errors("fn main() -> i32 {\n    if true { 5 } else { 6 }\n}\n").is_empty());
+    }
+
+    #[test]
+    fn an_arm_after_a_catch_all_is_unreachable() {
+        let e = errors(
+            "fn f(n: i32) -> i32 {\n    match n {\n        _ => 1,\n        5 => 2,\n    }\n}\n",
+        );
+        assert_eq!(
+            e,
+            ["this arm is unreachable: the arm `_` before it matches every value"]
+        );
+    }
+
+    #[test]
+    fn a_catch_all_as_the_last_arm_is_fine() {
+        assert!(
+            errors(
+                "fn f(n: i32) -> i32 {\n    match n {\n        5 => 2,\n        _ => 1,\n    }\n}\n"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_guarded_catch_all_does_not_block_later_arms() {
+        assert!(
+            errors("fn f(n: i32) -> i32 {\n    match n {\n        _ if n > 0 => 1,\n        _ => 2,\n    }\n}\n")
+                .is_empty()
+        );
     }
 }
