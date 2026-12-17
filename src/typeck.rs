@@ -29,7 +29,8 @@
 //! Rule 5.10: `?` is valid only in a function that returns an `Option` or a `Checked`.
 //!
 //! Rule 5.8 (exhaustiveness): a `match` on an in-file enum covers every variant or has a
-//! catch-all.
+//! catch-all; a `match` on an integer type needs a catch-all, since no values, ranges or
+//! guards cover a whole integer type.
 
 use std::collections::{HashMap, HashSet};
 
@@ -125,7 +126,8 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
 /// A type, as far as this stage infers it.
 #[derive(Clone, PartialEq, Eq)]
 enum Ty {
-    Int,
+    /// An integer, carrying the written width name (`i32`, `usize`, ...).
+    Int(&'static str),
     Float,
     Bool,
     Char,
@@ -142,7 +144,7 @@ impl Ty {
     /// The scalar name the reference writes for this type, when it has a definite one.
     fn name(&self) -> Option<&'static str> {
         Some(match self {
-            Ty::Int => "i32",
+            Ty::Int(n) => n,
             Ty::Float => "f64",
             Ty::Bool => "bool",
             Ty::Char => "char",
@@ -273,6 +275,11 @@ impl Checker {
 
     /// A `match` on an in-file, non-`@open` enum covers every variant, or has a catch-all (5.8).
     fn match_exhaustive(&mut self, scrutinee: &Expr, arms: &[Arm]) {
+        // An integer match can never be exhaustive by value; it needs a catch-all (5.8).
+        if let Ty::Int(width) = self.ty(scrutinee) {
+            self.int_match_exhaustive(scrutinee, arms, width);
+            return;
+        }
         let Ty::Enum(name) = self.ty(scrutinee) else {
             return;
         };
@@ -304,6 +311,31 @@ impl Checker {
                 "add an arm `{name}::{missing} => ...`, or `_ => ...`"
             )),
         );
+    }
+
+    /// An integer `match` needs a catch-all: no set of values, ranges or guards covers a
+    /// whole integer type (5.8).
+    fn int_match_exhaustive(&mut self, scrutinee: &Expr, arms: &[Arm], width: &str) {
+        for arm in arms {
+            // An unguarded irrefutable arm (`_` or a bare binding) is the catch-all.
+            if arm.guard.is_none() && matches!(arm.pat.kind, PatKind::Wild | PatKind::Name { .. }) {
+                return;
+            }
+        }
+        // With no catch-all, the match is only provably non-exhaustive in two cases.
+        let all_guarded = !arms.is_empty() && arms.iter().all(|a| a.guard.is_some());
+        let msg = if all_guarded {
+            // A guard may fail, so a match made only of guarded arms covers nothing for sure.
+            format!("this `match` does not cover every `{width}`: a guard covers nothing")
+        } else if width == "usize" || width == "isize" {
+            // `usize`/`isize` are unbounded, so no set of values or ranges covers them.
+            format!("this `match` does not cover every `{width}`; ranges never cover `{width}`")
+        } else {
+            // A bounded integer may be fully covered by ranges; proving that needs more.
+            return;
+        };
+        self.diags
+            .push(Diagnostic::error(scrutinee.span, msg).with_help("add an arm `_ => ...`"));
     }
 
     /// A `.` whose receiver is a bare type name is a path through a type, written `::` (5.3).
@@ -518,7 +550,7 @@ impl Checker {
     fn ty(&self, expr: &Expr) -> Ty {
         match &expr.kind {
             ExprKind::Lit(l) => match l {
-                Lit::Int { .. } => Ty::Int,
+                Lit::Int { .. } => Ty::Int("i32"),
                 Lit::Float { .. } => Ty::Float,
                 Lit::Bool(_) => Ty::Bool,
                 Lit::Char(_) => Ty::Char,
@@ -528,7 +560,7 @@ impl Checker {
             ExprKind::Paren(e) => self.ty(e),
             // Negation keeps a numeric operand's type, so `-7.5` is a float.
             ExprKind::Unary(UnOp::Neg | UnOp::WrapNeg | UnOp::SatNeg, e) => match self.ty(e) {
-                t @ (Ty::Int | Ty::Float) => t,
+                t @ (Ty::Int(_) | Ty::Float) => t,
                 _ => Ty::Unknown,
             },
             ExprKind::Tuple(es) => Ty::Tuple(es.iter().map(|e| self.ty(e)).collect()),
@@ -557,9 +589,16 @@ impl Checker {
             return Ty::Unknown;
         };
         match seg.name.name.as_str() {
-            "i32" | "i64" | "u8" | "u32" | "u64" | "usize" | "isize" | "i8" | "i16" | "u16" => {
-                Ty::Int
-            }
+            "i8" => Ty::Int("i8"),
+            "i16" => Ty::Int("i16"),
+            "i32" => Ty::Int("i32"),
+            "i64" => Ty::Int("i64"),
+            "u8" => Ty::Int("u8"),
+            "u16" => Ty::Int("u16"),
+            "u32" => Ty::Int("u32"),
+            "u64" => Ty::Int("u64"),
+            "usize" => Ty::Int("usize"),
+            "isize" => Ty::Int("isize"),
             "f32" | "f64" => Ty::Float,
             "bool" => Ty::Bool,
             "char" => Ty::Char,
@@ -1054,5 +1093,39 @@ mod tests {
             errors("enum Dir { N, S, E }\nfn f(d: Dir) -> i32 {\n    match d {\n        Dir::N => 0,\n        _ => 1,\n    }\n}\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_usize_match_of_ranges_without_catch_all_is_an_error() {
+        let e = errors("fn f(n: usize) -> i32 {\n    match n { 0..=9 => 1, 10.. => 2 }\n}\n");
+        assert_eq!(
+            e,
+            ["this `match` does not cover every `usize`; ranges never cover `usize`"]
+        );
+    }
+
+    #[test]
+    fn an_all_guarded_int_match_is_an_error() {
+        let e = errors(
+            "fn f(n: i32) -> i32 {\n    match n {\n        x if x > 0 => 1,\n        x if x <= 0 => 2,\n    }\n}\n",
+        );
+        assert_eq!(
+            e,
+            ["this `match` does not cover every `i32`: a guard covers nothing"]
+        );
+    }
+
+    #[test]
+    fn a_bounded_int_match_of_ranges_is_left_alone() {
+        // `u8` ranges may cover the whole type; proving it needs more than this stage.
+        assert!(
+            errors("fn f(b: u8) -> i32 {\n    match b { 0..=127 => 0, 128..=255 => 1 }\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_int_match_with_a_catch_all_is_fine() {
+        assert!(errors("fn f(n: i32) -> i32 {\n    match n { 0 => 0, _ => 1 }\n}\n").is_empty());
     }
 }
