@@ -23,6 +23,8 @@
 //! Rule 7.5: a `?` in a `main` that returns `void` has no `Checked` to carry the error.
 //!
 //! Rule 7.4: the `Checked` result of a function is used, not discarded by a bare call.
+//!
+//! Rule 5.3: a path through a type is written with `::`, not `.`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +37,8 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
     let mut structs: HashMap<String, Vec<String>> = HashMap::new();
     // The functions of the file whose result is a `Checked`, for the must-use rule.
     let mut checked_fns: HashSet<String> = HashSet::new();
+    // The names of the types declared in the file, for the path-through-type rule.
+    let mut types: HashSet<String> = HashSet::new();
     for item in &file.items {
         match &item.kind {
             ItemKind::Struct(s) => {
@@ -42,6 +46,16 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
                     s.name.name.clone(),
                     s.fields.iter().map(|f| f.name.name.clone()).collect(),
                 );
+                types.insert(s.name.name.clone());
+            }
+            ItemKind::Enum(e) => {
+                types.insert(e.name.name.clone());
+            }
+            ItemKind::Trait(t) => {
+                types.insert(t.name.name.clone());
+            }
+            ItemKind::TypeAlias(a) => {
+                types.insert(a.name.name.clone());
             }
             ItemKind::Fn(f) if returns_checked(f) => {
                 checked_fns.insert(f.name.name.clone());
@@ -53,6 +67,7 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
         diags: Vec::new(),
         structs,
         checked_fns,
+        types,
         env: Vec::new(),
     };
     for item in &file.items {
@@ -122,6 +137,8 @@ struct Checker {
     structs: HashMap<String, Vec<String>>,
     /// Functions of the file whose result is a `Checked` (7.4).
     checked_fns: HashSet<String>,
+    /// Names of the types declared in the file (5.3).
+    types: HashSet<String>,
     /// Variable types in scope, innermost last, for the rules that need them.
     env: Vec<HashMap<String, Ty>>,
 }
@@ -220,6 +237,28 @@ impl Checker {
         );
     }
 
+    /// A `.` whose receiver is a bare type name is a path through a type, written `::` (5.3).
+    fn path_through_type(&mut self, recv: &Expr) {
+        let ExprKind::Path(p) = &recv.kind else {
+            return;
+        };
+        let [seg] = p.segments.as_slice() else {
+            return;
+        };
+        let name = &seg.name.name;
+        // A local of the same name is a value, not the type.
+        let is_local = self.env.iter().any(|s| s.contains_key(name));
+        if !is_local && self.types.contains(name) {
+            self.diags.push(
+                Diagnostic::error(
+                    recv.span,
+                    format!("`{name}` is a type, and a path through a type is written with `::`"),
+                )
+                .with_help(format!("`{name}::`")),
+            );
+        }
+    }
+
     /// A bare call to an in-file function that returns `Checked` discards its result (7.4).
     fn unused_checked(&mut self, expr: &Expr) {
         let ExprKind::Call(callee, _) = &expr.kind else {
@@ -315,10 +354,13 @@ impl Checker {
                 self.walk(e);
                 self.tuple_index(e, *index, *span);
             }
+            ExprKind::Field(e, _) => {
+                self.path_through_type(e);
+                self.walk(e);
+            }
             ExprKind::Paren(e)
             | ExprKind::Unary(_, e)
             | ExprKind::Cast(e, _)
-            | ExprKind::Field(e, _)
             | ExprKind::Try(e)
             | ExprKind::Return(Some(e)) => self.walk(e),
             ExprKind::Binary(op, a, b) => {
@@ -342,6 +384,7 @@ impl Checker {
                 args.iter().for_each(|a| self.walk(a));
             }
             ExprKind::MethodCall { receiver, args, .. } => {
+                self.path_through_type(receiver);
                 self.walk(receiver);
                 args.iter().for_each(|a| self.walk(a));
             }
@@ -806,5 +849,32 @@ mod tests {
     #[test]
     fn a_call_to_a_non_checked_function_is_fine() {
         assert!(errors("fn log(n: i32) {}\nfn main() {\n    log(3);\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_dot_path_through_a_type_is_an_error() {
+        let e = errors(
+            "struct Point { x: f64, y: f64 }\nfn main() {\n    let p = Point.new(1.0, 2.0);\n}\n",
+        );
+        assert_eq!(
+            e,
+            ["`Point` is a type, and a path through a type is written with `::`"]
+        );
+    }
+
+    #[test]
+    fn a_dot_on_a_value_is_fine() {
+        assert!(
+            errors("struct Point { x: f64, y: f64 }\nfn f(p: Point) -> f64 {\n    p.x\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_dot_on_a_local_that_shadows_a_type_name_is_fine() {
+        assert!(
+            errors("struct Point {}\nfn main() {\n    let point = make();\n    point.len();\n}\n")
+                .is_empty()
+        );
     }
 }
