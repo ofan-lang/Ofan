@@ -6,13 +6,30 @@
 //!
 //! First rule (2.1): a block-like expression used as a statement, whose value is not
 //! `void`, and which is not the last expression of its block, must end with `;`.
+//!
+//! Rule 5.4: a struct literal of an in-file struct names every field or ends with `..base`.
+
+use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
 
 /// Type-checks a file, returning the errors found.
 pub fn check_types(file: &File) -> Vec<Diagnostic> {
-    let mut c = Checker { diags: Vec::new() };
+    // The fields each struct of the file declares, in order, for the struct-literal rule.
+    let mut structs: HashMap<String, Vec<String>> = HashMap::new();
+    for item in &file.items {
+        if let ItemKind::Struct(s) = &item.kind {
+            structs.insert(
+                s.name.name.clone(),
+                s.fields.iter().map(|f| f.name.name.clone()).collect(),
+            );
+        }
+    }
+    let mut c = Checker {
+        diags: Vec::new(),
+        structs,
+    };
     for item in &file.items {
         if let ItemKind::Fn(f) = &item.kind
             && let Some(body) = &f.body
@@ -53,6 +70,7 @@ impl Ty {
 
 struct Checker {
     diags: Vec<Diagnostic>,
+    structs: HashMap<String, Vec<String>>,
 }
 
 impl Checker {
@@ -96,6 +114,41 @@ impl Checker {
                 ),
             )
             .with_help("end it with `;`"),
+        );
+    }
+
+    /// A struct literal of an in-file struct names every field or ends with `..base` (5.4).
+    fn struct_literal_complete(
+        &mut self,
+        path: &Path,
+        fields: &[FieldInit],
+        has_base: bool,
+        span: crate::diag::Span,
+    ) {
+        if has_base {
+            return;
+        }
+        let [seg] = path.segments.as_slice() else {
+            return;
+        };
+        let Some(decl) = self.structs.get(&seg.name.name) else {
+            return; // Not a struct declared in this file.
+        };
+        let given: std::collections::HashSet<&str> =
+            fields.iter().map(|f| f.name.name.as_str()).collect();
+        let Some(missing) = decl.iter().find(|f| !given.contains(f.as_str())) else {
+            return;
+        };
+        let name = &seg.name.name;
+        let first = &decl[0];
+        self.diags.push(
+            Diagnostic::error(
+                span,
+                format!("a struct literal names every field or ends with `..base`; `{missing}` is missing"),
+            )
+            .with_help(format!(
+                "`{name} {{ {first} = ... }}`, or `{name} {{ {first} = ..., ..other }}`"
+            )),
         );
     }
 
@@ -152,7 +205,8 @@ impl Checker {
                 self.walk(len);
                 self.walk(value);
             }
-            ExprKind::Struct { fields, base, .. } => {
+            ExprKind::Struct { path, fields, base } => {
+                self.struct_literal_complete(path, fields, base.is_some(), expr.span);
                 for f in fields {
                     if let Some(v) = &f.value {
                         self.walk(v);
@@ -275,5 +329,37 @@ mod tests {
         assert!(
             errors("fn run(flag: bool) -> i32 {\n    if flag { 1 } else { 2 }\n}\n").is_empty()
         );
+    }
+
+    #[test]
+    fn a_struct_literal_missing_a_field_is_an_error() {
+        let e = errors(
+            "struct Point { x: i32, y: i32 }\nfn main() {\n    let p = Point { x = 1 };\n}\n",
+        );
+        assert_eq!(
+            e,
+            ["a struct literal names every field or ends with `..base`; `y` is missing"]
+        );
+    }
+
+    #[test]
+    fn a_complete_struct_literal_is_fine() {
+        assert!(
+            errors("struct Point { x: i32, y: i32 }\nfn main() {\n    let p = Point { x = 1, y = 0 };\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_struct_literal_with_a_base_is_fine() {
+        assert!(
+            errors("struct Point { x: i32, y: i32 }\nfn main() {\n    let p = Point { x = 1, ..other };\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_literal_of_an_unknown_struct_is_left_alone() {
+        assert!(errors("fn main() {\n    let p = Outside { x = 1 };\n}\n").is_empty());
     }
 }
