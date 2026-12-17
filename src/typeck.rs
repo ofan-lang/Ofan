@@ -25,6 +25,8 @@
 //! Rule 7.4: the `Checked` result of a function is used, not discarded by a bare call.
 //!
 //! Rule 5.3: a path through a type is written with `::`, not `.`.
+//!
+//! Rule 5.10: `?` is valid only in a function that returns an `Option` or a `Checked`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -75,16 +77,24 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
             && let Some(body) = &f.body
         {
             c.block(body);
-            // A `?` in a `main` that returns `void` (an absent return type) has no
-            // `Checked` to carry the error into (7.5).
-            if f.name.name == "main" && f.ret.is_none() {
+            // `?` is valid only where its function returns an `Option` or a `Checked`.
+            if !returns_checked(f) && !returns_option(f) {
                 let mut tries = Vec::new();
                 find_try(body, &mut tries);
+                // A `?` in a `main` that returns `void` has its own wording (7.5).
+                let (msg, help): (&str, &str) = if f.name.name == "main" && f.ret.is_none() {
+                    (
+                        "`?` in a `main` that returns `void`",
+                        "`fn main() -> Checked<void, AnyError> { ... Ok(void) }`",
+                    )
+                } else {
+                    (
+                        "`?` needs a function that returns an `Option` or a `Checked`",
+                        "use `match` or `if let`, or `.expect(\"...\")`",
+                    )
+                };
                 for span in tries {
-                    c.diags.push(
-                        Diagnostic::error(span, "`?` in a `main` that returns `void`")
-                            .with_help("`fn main() -> Checked<void, AnyError> { ... Ok(void) }`"),
-                    );
+                    c.diags.push(Diagnostic::error(span, msg).with_help(help));
                 }
             }
         }
@@ -619,15 +629,25 @@ fn find_try_cond(cond: &Cond, out: &mut Vec<crate::diag::Span>) {
     }
 }
 
-/// Whether a function's return type is a `Checked<...>`.
-fn returns_checked(f: &FnDecl) -> bool {
+/// Whether a function's return type names `{name}` as its last path segment.
+fn return_head_is(f: &FnDecl, name: &str) -> bool {
     let Some(ret) = &f.ret else { return false };
     if let TypeKind::Path(p) = &ret.kind
         && let Some(seg) = p.segments.last()
     {
-        return seg.name.name == "Checked";
+        return seg.name.name == name;
     }
     false
+}
+
+/// Whether a function's return type is a `Checked<...>`.
+fn returns_checked(f: &FnDecl) -> bool {
+    return_head_is(f, "Checked")
+}
+
+/// Whether a function's return type is an `Option<...>`.
+fn returns_option(f: &FnDecl) -> bool {
+    return_head_is(f, "Option")
 }
 
 /// The keyword that introduces a block-like expression.
@@ -821,8 +841,27 @@ mod tests {
     }
 
     #[test]
-    fn a_try_in_a_non_main_function_is_left_alone() {
-        assert!(errors("fn load() {\n    let n = read()?;\n}\n").is_empty());
+    fn a_try_in_a_function_that_returns_checked_is_left_alone() {
+        assert!(
+            errors("fn load() -> Checked<i32, String> {\n    let n = read()?;\n    Ok(n)\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_try_in_a_function_that_returns_option_is_left_alone() {
+        assert!(
+            errors("fn load() -> Option<i32> {\n    let n = read()?;\n    Some(n)\n}\n").is_empty()
+        );
+    }
+
+    #[test]
+    fn a_try_in_a_function_that_returns_neither_is_an_error() {
+        let e = errors("fn first() -> i32 {\n    let n = read()?;\n    n\n}\n");
+        assert_eq!(
+            e,
+            ["`?` needs a function that returns an `Option` or a `Checked`"]
+        );
     }
 
     #[test]
