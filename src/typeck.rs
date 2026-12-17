@@ -17,6 +17,8 @@
 //! Rule 5.3: a tuple index is within the tuple's arity.
 //!
 //! Rule 5.2: floats have no `%` operator.
+//!
+//! Rule 5.6: a `str` is not iterated directly.
 
 use std::collections::HashMap;
 
@@ -219,6 +221,14 @@ impl Checker {
             }
             ExprKind::For { iter, body, .. } => {
                 self.walk(iter);
+                // A `str` is not iterated directly; it needs `.chars()` or `.bytes()` (5.6).
+                if self.ty(iter) == Ty::Str {
+                    self.diags.push(
+                        Diagnostic::error(iter.span, "a `str` is not iterated directly").with_help(
+                            "`s.chars()` iterates characters, `s.bytes()` iterates bytes",
+                        ),
+                    );
+                }
                 self.block(body);
             }
             ExprKind::Match(scrutinee, arms) => {
@@ -572,5 +582,16 @@ mod tests {
     #[test]
     fn a_remainder_with_an_unknown_operand_is_left_alone() {
         assert!(errors("fn f(x: Thing) {\n    let r = x % 2.0;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn iterating_a_str_directly_is_an_error() {
+        let e = errors("fn main() {\n    let s = \"ano\";\n    for ch in s { print(ch); }\n}\n");
+        assert_eq!(e, ["a `str` is not iterated directly"]);
+    }
+
+    #[test]
+    fn iterating_a_non_str_is_left_alone() {
+        assert!(errors("fn f(xs: Vec<i32>) {\n    for x in xs { print(x); }\n}\n").is_empty());
     }
 }
