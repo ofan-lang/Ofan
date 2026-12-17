@@ -21,8 +21,10 @@
 //! Rule 5.6: a `str` is not iterated directly.
 //!
 //! Rule 7.5: a `?` in a `main` that returns `void` has no `Checked` to carry the error.
+//!
+//! Rule 7.4: the `Checked` result of a function is used, not discarded by a bare call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
@@ -31,17 +33,26 @@ use crate::diag::Diagnostic;
 pub fn check_types(file: &File) -> Vec<Diagnostic> {
     // The fields each struct of the file declares, in order, for the struct-literal rule.
     let mut structs: HashMap<String, Vec<String>> = HashMap::new();
+    // The functions of the file whose result is a `Checked`, for the must-use rule.
+    let mut checked_fns: HashSet<String> = HashSet::new();
     for item in &file.items {
-        if let ItemKind::Struct(s) = &item.kind {
-            structs.insert(
-                s.name.name.clone(),
-                s.fields.iter().map(|f| f.name.name.clone()).collect(),
-            );
+        match &item.kind {
+            ItemKind::Struct(s) => {
+                structs.insert(
+                    s.name.name.clone(),
+                    s.fields.iter().map(|f| f.name.name.clone()).collect(),
+                );
+            }
+            ItemKind::Fn(f) if returns_checked(f) => {
+                checked_fns.insert(f.name.name.clone());
+            }
+            _ => {}
         }
     }
     let mut c = Checker {
         diags: Vec::new(),
         structs,
+        checked_fns,
         env: Vec::new(),
     };
     for item in &file.items {
@@ -109,6 +120,8 @@ impl Ty {
 struct Checker {
     diags: Vec<Diagnostic>,
     structs: HashMap<String, Vec<String>>,
+    /// Functions of the file whose result is a `Checked` (7.4).
+    checked_fns: HashSet<String>,
     /// Variable types in scope, innermost last, for the rules that need them.
     env: Vec<HashMap<String, Ty>>,
 }
@@ -126,6 +139,10 @@ impl Checker {
                     let is_last_expr = i + 1 == n && !semi && block.tail.is_none();
                     if !semi && !is_last_expr && expr.kind.is_block_like() {
                         self.block_value_as_statement(expr);
+                    }
+                    // A bare call-statement whose result is a `Checked` discards it (7.4).
+                    if *semi {
+                        self.unused_checked(expr);
                     }
                     self.walk(expr);
                 }
@@ -201,6 +218,31 @@ impl Checker {
                 "`{name} {{ {first} = ... }}`, or `{name} {{ {first} = ..., ..other }}`"
             )),
         );
+    }
+
+    /// A bare call to an in-file function that returns `Checked` discards its result (7.4).
+    fn unused_checked(&mut self, expr: &Expr) {
+        let ExprKind::Call(callee, _) = &expr.kind else {
+            return;
+        };
+        let ExprKind::Path(p) = &callee.kind else {
+            return;
+        };
+        let [seg] = p.segments.as_slice() else {
+            return;
+        };
+        let name = &seg.name.name;
+        if self.checked_fns.contains(name) {
+            self.diags.push(
+                Diagnostic::error(
+                    expr.span,
+                    format!("the `Checked` result of `{name}` is not used"),
+                )
+                .with_help(format!(
+                    "propagate it with `?`, or discard it on purpose with `let _ = {name}(...);`"
+                )),
+            );
+        }
     }
 
     /// Recurses into the blocks nested inside an expression, so the rule reaches them too.
@@ -534,6 +576,17 @@ fn find_try_cond(cond: &Cond, out: &mut Vec<crate::diag::Span>) {
     }
 }
 
+/// Whether a function's return type is a `Checked<...>`.
+fn returns_checked(f: &FnDecl) -> bool {
+    let Some(ret) = &f.ret else { return false };
+    if let TypeKind::Path(p) = &ret.kind
+        && let Some(seg) = p.segments.last()
+    {
+        return seg.name.name == "Checked";
+    }
+    false
+}
+
 /// The keyword that introduces a block-like expression.
 fn block_like_keyword(kind: &ExprKind) -> &'static str {
     match kind {
@@ -732,5 +785,26 @@ mod tests {
     #[test]
     fn a_try_in_a_closure_inside_void_main_is_left_alone() {
         assert!(errors("fn main() {\n    let f = fn() read()?;\n}\n").is_empty());
+    }
+
+    #[test]
+    fn a_discarded_checked_result_is_an_error() {
+        let e = errors(
+            "fn save(n: i32) -> Checked<void, String> { Ok(void) }\nfn main() {\n    save(3);\n}\n",
+        );
+        assert_eq!(e, ["the `Checked` result of `save` is not used"]);
+    }
+
+    #[test]
+    fn a_bound_or_propagated_checked_result_is_fine() {
+        assert!(
+            errors("fn save(n: i32) -> Checked<void, String> { Ok(void) }\nfn main() {\n    let _ = save(3);\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_call_to_a_non_checked_function_is_fine() {
+        assert!(errors("fn log(n: i32) {}\nfn main() {\n    log(3);\n}\n").is_empty());
     }
 }
