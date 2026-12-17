@@ -27,6 +27,9 @@
 //! Rule 5.3: a path through a type is written with `::`, not `.`.
 //!
 //! Rule 5.10: `?` is valid only in a function that returns an `Option` or a `Checked`.
+//!
+//! Rule 5.8 (exhaustiveness): a `match` on an in-file enum covers every variant or has a
+//! catch-all.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +44,8 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
     let mut checked_fns: HashSet<String> = HashSet::new();
     // The names of the types declared in the file, for the path-through-type rule.
     let mut types: HashSet<String> = HashSet::new();
+    // Each enum's variants (in order) and whether it is `@open`, for exhaustiveness.
+    let mut enums: HashMap<String, (Vec<String>, bool)> = HashMap::new();
     for item in &file.items {
         match &item.kind {
             ItemKind::Struct(s) => {
@@ -52,6 +57,9 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
             }
             ItemKind::Enum(e) => {
                 types.insert(e.name.name.clone());
+                let open = item.attrs.iter().any(|a| a.name == "open");
+                let variants = e.variants.iter().map(|v| v.name.name.clone()).collect();
+                enums.insert(e.name.name.clone(), (variants, open));
             }
             ItemKind::Trait(t) => {
                 types.insert(t.name.name.clone());
@@ -70,13 +78,25 @@ pub fn check_types(file: &File) -> Vec<Diagnostic> {
         structs,
         checked_fns,
         types,
+        enums,
         env: Vec::new(),
     };
     for item in &file.items {
         if let ItemKind::Fn(f) = &item.kind
             && let Some(body) = &f.body
         {
+            // Parameters are in scope with their declared types, for later rules.
+            let mut params = HashMap::new();
+            for p in &f.params {
+                if let Param::Typed { pat, ty } = p
+                    && let PatKind::Name { name, .. } = &pat.kind
+                {
+                    params.insert(name.name.clone(), c.ty_from_annotation(ty));
+                }
+            }
+            c.env.push(params);
             c.block(body);
+            c.env.pop();
             // `?` is valid only where its function returns an `Option` or a `Checked`.
             if !returns_checked(f) && !returns_option(f) {
                 let mut tries = Vec::new();
@@ -112,6 +132,8 @@ enum Ty {
     Str,
     Void,
     Tuple(Vec<Ty>),
+    /// A value of an enum declared in the file, by the enum's name.
+    Enum(String),
     /// Not inferred: carries no claim, so no rule fires on it.
     Unknown,
 }
@@ -126,7 +148,7 @@ impl Ty {
             Ty::Char => "char",
             Ty::Str => "str",
             Ty::Void => "void",
-            Ty::Tuple(_) | Ty::Unknown => return None,
+            Ty::Tuple(_) | Ty::Enum(_) | Ty::Unknown => return None,
         })
     }
 
@@ -149,6 +171,8 @@ struct Checker {
     checked_fns: HashSet<String>,
     /// Names of the types declared in the file (5.3).
     types: HashSet<String>,
+    /// Each enum's variants and whether it is `@open` (5.8).
+    enums: HashMap<String, (Vec<String>, bool)>,
     /// Variable types in scope, innermost last, for the rules that need them.
     env: Vec<HashMap<String, Ty>>,
 }
@@ -243,6 +267,41 @@ impl Checker {
             )
             .with_help(format!(
                 "`{name} {{ {first} = ... }}`, or `{name} {{ {first} = ..., ..other }}`"
+            )),
+        );
+    }
+
+    /// A `match` on an in-file, non-`@open` enum covers every variant, or has a catch-all (5.8).
+    fn match_exhaustive(&mut self, scrutinee: &Expr, arms: &[Arm]) {
+        let Ty::Enum(name) = self.ty(scrutinee) else {
+            return;
+        };
+        let Some((variants, open)) = self.enums.get(&name) else {
+            return;
+        };
+        if *open {
+            return; // An `@open` enum always needs a catch-all; not handled here.
+        }
+        let mut covered: HashSet<String> = HashSet::new();
+        for arm in arms {
+            if arm.guard.is_some() {
+                continue; // A guarded arm may not match, so it covers nothing for sure.
+            }
+            // An irrefutable arm covers everything; otherwise collect its variant heads.
+            if !collect_covered_variants(&arm.pat, &mut covered) {
+                return;
+            }
+        }
+        let Some(missing) = variants.iter().find(|v| !covered.contains(v.as_str())) else {
+            return;
+        };
+        self.diags.push(
+            Diagnostic::error(
+                scrutinee.span,
+                format!("this `match` does not cover `{name}::{missing}`"),
+            )
+            .with_help(format!(
+                "add an arm `{name}::{missing} => ...`, or `_ => ...`"
             )),
         );
     }
@@ -352,6 +411,7 @@ impl Checker {
                         seen_catch_all = true;
                     }
                 }
+                self.match_exhaustive(scrutinee, arms);
                 for arm in arms {
                     if let Some(g) = &arm.guard {
                         self.walk(g);
@@ -484,6 +544,27 @@ impl Checker {
                 let e = self.ty(else_);
                 if t == e { t } else { Ty::Unknown }
             }
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// The type a declared annotation names, as far as this stage models it.
+    fn ty_from_annotation(&self, ty: &Type) -> Ty {
+        let TypeKind::Path(p) = &ty.kind else {
+            return Ty::Unknown;
+        };
+        let Some(seg) = p.segments.last() else {
+            return Ty::Unknown;
+        };
+        match seg.name.name.as_str() {
+            "i32" | "i64" | "u8" | "u32" | "u64" | "usize" | "isize" | "i8" | "i16" | "u16" => {
+                Ty::Int
+            }
+            "f32" | "f64" => Ty::Float,
+            "bool" => Ty::Bool,
+            "char" => Ty::Char,
+            "str" => Ty::Str,
+            name if self.enums.contains_key(name) => Ty::Enum(name.to_string()),
             _ => Ty::Unknown,
         }
     }
@@ -626,6 +707,32 @@ fn find_try_expr(expr: &Expr, out: &mut Vec<crate::diag::Span>) {
 fn find_try_cond(cond: &Cond, out: &mut Vec<crate::diag::Span>) {
     match cond {
         Cond::Expr(e) | Cond::Let(_, e) => find_try_expr(e, out),
+    }
+}
+
+/// Collects the enum-variant heads a pattern matches, into `out`. Returns `false` when the
+/// pattern is irrefutable (a wildcard or a bare binding), which covers every variant.
+fn collect_covered_variants(pat: &Pat, out: &mut HashSet<String>) -> bool {
+    match &pat.kind {
+        PatKind::Wild | PatKind::Name { .. } => false,
+        PatKind::Path(p) | PatKind::TupleStruct(p, _) | PatKind::Struct { path: p, .. } => {
+            if let Some(seg) = p.segments.last() {
+                out.insert(seg.name.name.clone());
+            }
+            true
+        }
+        PatKind::Or(pats) => {
+            // Refutable only if every alternative is refutable.
+            let mut refutable = true;
+            for p in pats {
+                if !collect_covered_variants(p, out) {
+                    refutable = false;
+                }
+            }
+            refutable
+        }
+        PatKind::Paren(p) => collect_covered_variants(p, out),
+        _ => true,
     }
 }
 
@@ -913,6 +1020,38 @@ mod tests {
     fn a_dot_on_a_local_that_shadows_a_type_name_is_fine() {
         assert!(
             errors("struct Point {}\nfn main() {\n    let point = make();\n    point.len();\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_match_missing_an_enum_variant_is_an_error() {
+        let e = errors(
+            "enum Direction { North, South, East, West }\nfn turn(d: Direction) -> i32 {\n    match d {\n        Direction::North => 0,\n        Direction::South => 1,\n        Direction::East => 2,\n    }\n}\n",
+        );
+        assert_eq!(e, ["this `match` does not cover `Direction::West`"]);
+    }
+
+    #[test]
+    fn a_match_covering_every_variant_is_fine() {
+        assert!(
+            errors("enum Dir { N, S }\nfn f(d: Dir) -> i32 {\n    match d {\n        Dir::N => 0,\n        Dir::S => 1,\n    }\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_match_with_an_or_pattern_covers_both_variants() {
+        assert!(
+            errors("enum Dir { N, S, E }\nfn f(d: Dir) -> i32 {\n    match d {\n        Dir::N | Dir::S => 0,\n        Dir::E => 1,\n    }\n}\n")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_match_with_a_catch_all_is_fine() {
+        assert!(
+            errors("enum Dir { N, S, E }\nfn f(d: Dir) -> i32 {\n    match d {\n        Dir::N => 0,\n        _ => 1,\n    }\n}\n")
                 .is_empty()
         );
     }
