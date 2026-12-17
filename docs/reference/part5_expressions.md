@@ -38,8 +38,8 @@ fn main() {
 ```
 
 ```ofan
-# error: the `Checked` result of `half(4)` is ignored
-#   help: use `?`, bind it with `let`, or write `let _ = half(4);` to discard it
+# error: the `Checked` result of `half` is not used
+#   help: propagate it with `?`, or discard it on purpose with `let _ = half(4);`
 fn half(n: i32) -> Checked<i32, String> {
     if n % 2 == 0 { Ok(n / 2) } else { Err(String::from("odd")) }
 }
