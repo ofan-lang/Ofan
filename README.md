@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/ofan-lang/Ofan/actions/workflows/ci.yml/badge.svg)](https://github.com/ofan-lang/Ofan/actions/workflows/ci.yml)
 
-Ofan is a memory-safe systems programming language in which the compiler infers the ownership of data. A programmer starts without knowing about memory and learns each concept when the program needs it.
+Ofan is a memory-safe systems programming language that is easy to read, learn and review, with errors that teach.
+
+The compiler infers the ownership of data, so code carries few annotations, and each construct has one defined form. A programmer starts without knowing about memory and learns each concept when the program needs it. When the compiler rejects a program, the error gives the rule and the fix.
 
 No lifetime annotations: the compiler works out that `name` returns a borrow of the user.
 

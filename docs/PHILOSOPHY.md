@@ -1,6 +1,8 @@
 # The idea of Ofan
 
-Ofan is a memory-safe systems language in which the compiler infers the ownership of data: a programmer starts without knowing about memory and learns each concept when the program needs it.
+Ofan is a memory-safe systems language that is easy to read, learn and review, with errors that teach. The compiler infers the ownership of data, so a programmer starts without knowing about memory and learns each concept when the program needs it.
+
+Writing code is no longer the hard part of building software. Reading it, understanding it and checking that it is correct is. Ofan is designed for that: few annotations to read, one form for each construct, three levels to learn in order, and errors that explain the rule instead of only rejecting the program.
 
 The design is general: no garbage collector, no required runtime, and layout under the programmer's control when it matters. The first release focuses on three areas: embedded systems, competitive programming and games.
 
