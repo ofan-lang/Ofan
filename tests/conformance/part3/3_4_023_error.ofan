@@ -1,3 +1,4 @@
 # error: struct `List` contains itself without indirection
 #   help: `Box<List>`
+#   help: or `Handle<List>`, if the elements live in an `Arena`
 struct List { value: i32, next: Option<List> }
