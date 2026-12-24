@@ -1,0 +1,17 @@
+# The methods of `f32` and `f64`. `Float` stands for each of them.
+
+impl Float {
+    fn abs(self) -> Float { todo() }
+    fn sqrt(self) -> Float { todo() }
+    fn floor(self) -> Float { todo() }
+    fn ceil(self) -> Float { todo() }
+    fn round(self) -> Float { todo() }
+    fn fmod(self, other: Float) -> Float { todo() }
+    fn mul_add(self, by: Float, plus: Float) -> Float { todo() }
+    fn max(self, other: Float) -> Float { todo() }
+    fn min(self, other: Float) -> Float { todo() }
+}
+
+impl Parse on Float with Error = ParseFloatError {
+    fn parse(text: &str) -> Checked<Float, ParseFloatError> { todo() }
+}
