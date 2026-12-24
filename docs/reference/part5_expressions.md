@@ -660,6 +660,7 @@ generic-args  = generic-arg , { "," , generic-arg } ;
 
 - `::` names items of modules and types: enum variants, associated functions and constants. `Direction::South`, `Point::new(0.0, 0.0)`, `std::io::read_line()`.
 - `.` accesses fields and calls methods on values: `shape.area()`, `p.x`.
+- Reading a variable, a field, a `const` or a `static` runs no code of the program. A computed value is a call, with its parentheses: `v.len()`. An index or an operator on a user type does call the trait of that type.
 - The two never overlap. `.` on a type or module name, and `::` on a value, is an error with a suggestion.
 - Whether a name is uppercase or lowercase plays no role in name resolution.
 - `X::Name`, where `X` is a type parameter, `Self` or a projection, names an associated type. Chains such as `Self::Item::Output` are valid.
@@ -740,6 +741,9 @@ fn main() {
 
 - A call is `f(args)`. The arguments are evaluated from left to right (see 5.1).
 - A call is checked against the signature of the callee only. Each body is checked on its own.
+- What looks like a function is a function. A function of the library follows the same rules as a function of the program: its signature can be written in Ofan, and nothing outside the signature changes how its arguments are passed. The compiler may supply its body, as for `size_of::<T>()`.
+- A form whose operands follow other rules has its own syntax: an operator, a format literal, `if`, `match`.
+- A few library functions have a rule that the signature does not show. The list is closed. `include_bytes` and `include_str` take only a string literal. `package_version` and `package_name` depend on the calling package. The ordering arguments of atomics and fences are constant expressions. The argument of `Box::new` and of a variant constructor gets the expected type first (see Part 4). Some functions may be called in more places of a constant expression than others (see Part 8).
 - A function name is a value, and its type is a function type (see 5.9).
 - A parameter that the function modifies through is declared `&mut T`, and the call writes `&mut x`. The variable must be declared `mut`.
 - At a site whose type is known, an argument of type `&mut T` that is a place is reborrowed, not moved. See Part 6.
@@ -1856,6 +1860,42 @@ fn main() {
 ### Printing
 
 - In `std`, `print(x)` writes `x` and a newline to standard output. `print_inline(x)` writes it without a newline. `eprint(x)` writes `x` and a newline to standard error. Each takes any `Display` value.
-- They take their argument by value, as every function does. `print(name)` moves a `String`; `print(&name)` borrows it, and so does `print(f"{name}")`. The moved-value error for these three functions gives both forms.
+- They are ordinary functions: `fn print<T needs Display>(x: T)`. `print(name)` moves a `String`. `print(f"{name}")` borrows it, and so does `print(&name)`.
+- To print a variable, write `print(f"{name}")`: a hole only reads.
+- When an argument of these functions moves a value that is used later, or cannot be moved, the help gives `print(f"{name}")` first and `print(&name)` second. A form that is not valid for that argument is left out.
 - Standard output is buffered. See 7.5 for when it is flushed.
 - `Display` is written by hand, and `Debug` is derived or written. A user type formats through these two traits only. See Part 10.
+
+```ofan
+# compiles
+struct Contact { name: String }
+
+fn main() {
+    let c = Contact { name = String::from("Ana") };
+    for i in 0..2 {
+        print(f"{c.name}");      # a hole borrows
+    }
+    print(&c.name);              # a written borrow
+    print(c.name);               # moves: `c.name` is not used again
+}
+```
+
+```ofan
+# error: `name` was moved on line 3
+#   help: `print(f"{name}")` or `print(&name)` on line 3 to keep it
+fn main() {
+    let name = String::from("Ana");
+    print(name);
+    print(name);
+}
+```
+
+```ofan
+# error: cannot move `c.name` out from behind `&`
+#   help: `print(f"{c.name}")` or `print(&c.name)`
+struct Contact { name: String }
+
+fn show(c: &Contact) {
+    print(c.name);
+}
+```
