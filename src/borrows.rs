@@ -854,7 +854,13 @@ impl Solver<'_> {
                 )
                 .with_help("collect the changes in another list, and make them after the loop");
             }
-            let whole_use = self.enclosing_call(at).unwrap_or(span);
+            let call = self.call_from(at);
+            let whole_use = call.map_or(span, |(_, s)| s);
+            // Taking the value out first helps only when it holds no borrow itself.
+            let still_borrows = match call {
+                Some((sig, _)) => has_region(&sig.ret),
+                None => matches!(stmt.kind, StmtKind::Assign(_, Rvalue::Borrow(..))),
+            };
             let what = &self.text[whole_use.lo..whole_use.hi];
             let kind = if loan.mutable { " with `&mut`" } else { "" };
             return Diagnostic::error(
@@ -864,7 +870,11 @@ impl Solver<'_> {
                     self.body.written(&loan.whole)
                 ),
             )
-            .with_help(format!("`let value = {what};` on the line before"));
+            .with_help(if still_borrows {
+                format!("copy or clone what you need from `{what}` first, or change one at a time")
+            } else {
+                format!("`let value = {what};` on the line before")
+            });
         };
         let again = match later {
             Some(s) => format!("`{who}` is used again on line {}", line(s)),
@@ -1133,10 +1143,6 @@ impl Solver<'_> {
             }
             _ => false,
         }
-    }
-
-    fn enclosing_call(&self, at: Point) -> Option<Span> {
-        self.call_from(at).map(|(_, s)| s)
     }
 
     fn receiver_of(&self, at: Point) -> Option<String> {
@@ -1467,6 +1473,32 @@ mod tests {
             "`g.mobs` is borrowed with `&mut` before `&g.mobs[1]` is evaluated"
         );
         fine("fn f(v: &mut Vec<Mob>, i: usize) { v[i].hp -= 1; if v[i].hp == 0 { v.remove(i); } }");
+    }
+
+    #[test]
+    fn the_help_for_an_earlier_borrow_works_when_it_is_applied() {
+        let help = |body: &str| match check(&format!("{DECLS}{body}\n")) {
+            CheckOutcome::Rejected(d) => d[0].help.clone().expect("the error has a help"),
+            _ => panic!("the program has an error"),
+        };
+        let grow = "fn grow(v: &mut Vec<i32>, n: usize) {}\n";
+        assert_eq!(
+            help(&format!(
+                "{grow}fn f(v: &mut Vec<i32>) {{ grow(v, v.len()); }}"
+            )),
+            "`let value = v.len();` on the line before"
+        );
+        fine(&format!(
+            "{grow}fn f(v: &mut Vec<i32>) {{ let value = v.len(); grow(v, value); }}"
+        ));
+        // A `let` would keep the borrow of the second element alive.
+        assert_eq!(
+            help("fn f(v: &mut Vec<Mob>) { hit(&mut v[0], &v[1]); }"),
+            "copy or clone what you need from `&v[1]` first, or change one at a time"
+        );
+        fine(
+            "fn f(v: &mut Vec<Mob>) { let other = Mob { hp = v[1].hp, name = v[1].name.clone() }; hit(&mut v[0], &other); }",
+        );
     }
 
     #[test]
