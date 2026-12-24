@@ -1030,8 +1030,17 @@ impl Solver<'_> {
         .with_help(format!("declare `{name}` outside the block, or clone what you need"))
     }
 
-    /// The first field that asks for `static` and gets a value.
-    fn static_field(&self) -> Option<&str> {
+    /// The first field that asks for `static` and gets this borrow.
+    fn static_field(&self, loan: &Loan) -> Option<&str> {
+        let reached = self.reached(loan.region);
+        let gets_it = |op: &Operand| {
+            let (Operand::Copy(p) | Operand::Value(p)) = op else {
+                return false;
+            };
+            regions_of(&self.ty(p))
+                .iter()
+                .any(|r| matches!(r, Region::Var(v) if reached.contains(v)))
+        };
         let mut stmts = self.body.blocks.iter().flat_map(|b| &b.stmts);
         stmts.find_map(|s| {
             let StmtKind::Assign(to, Rvalue::Make(parts)) = &s.kind else {
@@ -1041,7 +1050,7 @@ impl Solver<'_> {
                 let part = project(self.rules.items, self.ty(to), std::slice::from_ref(step));
                 match step {
                     Proj::Field(f)
-                        if *op != Operand::Const && regions_of(&part).contains(&Region::Static) =>
+                        if gets_it(op) && regions_of(&part).contains(&Region::Static) =>
                     {
                         Some(f.as_str())
                     }
@@ -1060,7 +1069,7 @@ impl Solver<'_> {
             return None;
         }
         let source = source?;
-        let field = self.static_field();
+        let field = self.static_field(loan);
         let is_static = self.values[loan.region].has(self.points);
         let message = match field {
             Some(f) if is_static => {
@@ -1076,11 +1085,23 @@ impl Solver<'_> {
 
     /// A borrow that goes into a variable whose written type asks for `static`.
     fn promised_static(&self, loan: &Loan, source: Option<&str>) -> Option<Diagnostic> {
+        let source = source?;
+        if let Some(field) = self.static_field(loan) {
+            return Some(
+                Diagnostic::error(
+                    loan.span,
+                    format!(
+                        "`{field}` promises `static` references, but a reference to `{source}` goes into it"
+                    ),
+                )
+                .with_help("give the field an owned type"),
+            );
+        }
         let holder =
             self.body.locals.iter().find(|l| {
                 l.kind == LocalKind::Let && regions_of(&l.ty).contains(&Region::Var(0))
             })?;
-        let (holder, source) = (holder.name.as_deref()?, source?);
+        let holder = holder.name.as_deref()?;
         let stmts = &self.body.blocks[loan.at.0].stmts[loan.at.1..];
         let call = stmts.iter().find_map(|s| match &s.kind {
             StmtKind::Assign(_, Rvalue::Call { sig, args, .. }) if args.len() > 1 => Some(format!(
@@ -1111,11 +1132,10 @@ impl Solver<'_> {
         adt.has_drop.then(|| field.clone())
     }
 
-    /// The local in use after a point that keeps a borrow alive: one with a name first.
-    fn holder(&self, l: usize, at: Point) -> Option<LocalId> {
-        // The regions that the borrow flowed into.
-        let mut reached = HashSet::from([self.loans[l].region]);
-        let mut work = vec![self.loans[l].region];
+    /// The regions that a borrow flowed into.
+    fn reached(&self, start: usize) -> HashSet<usize> {
+        let mut reached = HashSet::from([start]);
+        let mut work = vec![start];
         while let Some(a) = work.pop() {
             // A region of the signature is where the borrow leaves the body.
             if a < self.free.len() {
@@ -1127,6 +1147,12 @@ impl Solver<'_> {
                 }
             }
         }
+        reached
+    }
+
+    /// The local in use after a point that keeps a borrow alive: one with a name first.
+    fn holder(&self, l: usize, at: Point) -> Option<LocalId> {
+        let reached = self.reached(self.loans[l].region);
         let p = self.point(at);
         let holds = |id: &usize| {
             regions_of(&self.body.locals[*id].ty)
