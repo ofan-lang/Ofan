@@ -50,6 +50,13 @@ impl Place {
         }
     }
 
+    /// Whether the path goes through an index, as in `v[0].name`.
+    fn is_element(&self) -> bool {
+        self.proj
+            .iter()
+            .any(|s| matches!(s, Proj::Index | Proj::View))
+    }
+
     fn then(&self, p: Proj) -> Place {
         let mut place = self.clone();
         place.proj.push(p);
@@ -975,9 +982,23 @@ impl Lower<'_> {
     /// Lowers an expression for its value and gives it the expected type, if there is one.
     fn operand(&mut self, e: &Expr, expect: Option<&Ty>) -> Operand {
         let (op, ty) = self.expr(e, expect);
-        match expect {
+        let op = match expect {
             Some(t) => self.coerce(op, &ty, t, e.span),
             None => op,
+        };
+        self.element(op, &ty, e.span)
+    }
+
+    /// An element that moves gets a statement of its own: an error quotes the element, and
+    /// the text of a larger statement is not it.
+    fn element(&mut self, op: Operand, ty: &Ty, span: Span) -> Operand {
+        match &op {
+            Operand::Value(p)
+                if p.is_element() && self.items.is_copy(&self.deep(ty)) == Some(false) =>
+            {
+                Operand::Value(Place::local(self.store(op, ty.clone(), span)))
+            }
+            _ => op,
         }
     }
 
@@ -1289,7 +1310,7 @@ impl Lower<'_> {
         for e in operands {
             let (op, ty) = self.expr(e, None);
             all_scalar &= matches!(self.shallow(&ty), Ty::Scalar);
-            ops.push(op);
+            ops.push(self.element(op, &ty, e.span));
         }
         let ty = if all_scalar { Ty::Scalar } else { Ty::Unknown };
         self.result(Rvalue::Other(ops), ty, span)
@@ -2139,7 +2160,9 @@ fn settle(body: &mut Body, items: &Items, f: &Flexible) {
             }
         }
     }
-    if !taken {
+    // No part moves out of an element, so there the binding stays a borrow and the error
+    // names it.
+    if !taken || f.part.is_element() {
         return;
     }
     let (block, stmt) = f.borrow;
