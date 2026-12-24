@@ -274,7 +274,7 @@ fn main() {
 ```
 
 ```ofan
-# error: cannot add `i32` to `&i32`
+# error: `n` is a `&i32`; `+` needs the value
 #   help: `*n + 1`
 fn bump(n: &i32) -> i32 {
     n + 1

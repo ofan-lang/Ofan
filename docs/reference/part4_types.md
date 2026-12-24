@@ -154,8 +154,8 @@ fn main() {
 - An index of any integer type is compared by value (see 4.7).
 
 ```ofan
-# error: expected `i32`, found `i64`
-#   help: widen the narrower operand: `i64::from(a) + b`
+# error: `i32` and `i64` are different types
+#   help: widen the narrower operand: `(a as i64) + b`
 fn main() {
     let a: i32 = 1;
     let b: i64 = 2;
@@ -596,8 +596,8 @@ fn main() {}
 - The methods of both types are in Part 10.
 
 ```ofan
-# error: a `Checked` result is ignored
-#   help: `let _ = u16::parse("80");` to discard it on purpose
+# error: the `Checked` result of `u16::parse` is not used
+#   help: propagate it with `?`, or discard it on purpose with `let _ = u16::parse("80");`
 fn main() {
     u16::parse("80");
 }
