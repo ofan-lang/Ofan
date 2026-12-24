@@ -89,7 +89,9 @@ pub fn check(source: &str) -> CheckOutcome {
                 }
             }
             if errors.is_empty() {
-                CheckOutcome::Unsupported("types, ownership and regions are only partly checked yet")
+                CheckOutcome::Unsupported(
+                    "types, ownership and regions are only partly checked yet",
+                )
             } else {
                 CheckOutcome::Rejected(errors)
             }
