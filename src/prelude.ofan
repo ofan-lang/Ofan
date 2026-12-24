@@ -1,0 +1,113 @@
+# The signatures of the library items that the ownership stages need to know.
+#
+# This is not the library: Part 10 decides that. It holds the names that the examples of
+# the reference use, so that a call to one of them moves and borrows what it should. A name
+# that is missing here is simply unknown to the checker, and nothing is reported about it.
+
+move struct Box<T> { value: T }
+move struct Vec<T> { items: T }
+move struct String { bytes: u8 }
+move struct HashMap<K, V> { keys: K, values: V }
+
+enum Option<T> { Some(T), None }
+enum Checked<T, E> { Ok(T), Err(E) }
+
+move struct Iter<r1, T> { items: &r1 [T] }
+move struct IterMut<r1, T> { items: &r1 mut [T] }
+move struct Chars<r1> { text: &r1 str }
+
+fn print<T>(x: T) { todo() }
+fn print_inline<T>(x: T) { todo() }
+fn eprint<T>(x: T) { todo() }
+fn drop<T>(x: T) { todo() }
+fn replace<T>(place: &mut T, value: T) -> T { todo() }
+fn take<T>(place: &mut T) -> T { todo() }
+fn swap<T>(a: &mut T, b: &mut T) { todo() }
+fn panic<T>(message: T) -> never { todo() }
+fn assert(cond: bool) { todo() }
+fn assert_msg<T>(cond: bool, message: T) { todo() }
+fn todo() -> never { todo() }
+fn unreachable() -> never { todo() }
+
+impl<T> Box<T> {
+    fn new(value: T) -> Box<T> { todo() }
+}
+
+impl<T> Vec<T> {
+    fn new() -> Vec<T> { todo() }
+    fn with_capacity(n: usize) -> Vec<T> { todo() }
+    fn push(mut self, value: T) { todo() }
+    fn pop(mut self) -> Option<T> { todo() }
+    fn insert(mut self, at: usize, value: T) { todo() }
+    fn remove(mut self, at: usize) -> T { todo() }
+    fn clear(mut self) { todo() }
+    fn truncate(mut self, n: usize) { todo() }
+}
+
+impl<T> [T] {
+    fn len(self) -> usize { todo() }
+    fn is_empty(self) -> bool { todo() }
+    fn get(self, at: usize) -> Option<&T> { todo() }
+    fn get_mut(mut self, at: usize) -> Option<&mut T> { todo() }
+    fn first(self) -> Option<&T> { todo() }
+    fn last(self) -> Option<&T> { todo() }
+    fn contains(self, value: &T) -> bool { todo() }
+    fn iter(self) -> Iter<_, T> { todo() }
+    fn iter_mut(mut self) -> IterMut<_, T> { todo() }
+    fn sort(mut self) { todo() }
+    fn reverse(mut self) { todo() }
+    fn swap(mut self, a: usize, b: usize) { todo() }
+}
+
+impl String {
+    fn new() -> String { todo() }
+    fn from(text: &str) -> String { todo() }
+    fn push(mut self, c: char) { todo() }
+    fn push_str(mut self, text: &str) { todo() }
+    fn as_str(self) -> &str { todo() }
+    fn clear(mut self) { todo() }
+}
+
+impl str {
+    fn len(self) -> usize { todo() }
+    fn is_empty(self) -> bool { todo() }
+    fn to_string(self) -> String { todo() }
+    fn to_uppercase(self) -> String { todo() }
+    fn to_lowercase(self) -> String { todo() }
+    fn trim(self) -> &str { todo() }
+    fn as_bytes(self) -> &[u8] { todo() }
+    fn chars(self) -> Chars<_> { todo() }
+}
+
+impl<T> Option<T> {
+    fn is_some(self) -> bool { todo() }
+    fn is_none(self) -> bool { todo() }
+    fn unwrap(move self) -> T { todo() }
+    fn expect(move self, message: &str) -> T { todo() }
+    fn unwrap_or(move self, other: T) -> T { todo() }
+    fn ok_or<E>(move self, error: E) -> Checked<T, E> { todo() }
+    fn take(mut self) -> Option<T> { todo() }
+    fn as_ref(self) -> Option<&T> { todo() }
+    fn as_mut(mut self) -> Option<&mut T> { todo() }
+}
+
+impl<T, E> Checked<T, E> {
+    fn is_ok(self) -> bool { todo() }
+    fn is_err(self) -> bool { todo() }
+    fn unwrap(move self) -> T { todo() }
+    fn expect(move self, message: &str) -> T { todo() }
+    fn unwrap_or(move self, other: T) -> T { todo() }
+    fn ok(move self) -> Option<T> { todo() }
+}
+
+impl<K, V> HashMap<K, V> {
+    fn new() -> HashMap<K, V> { todo() }
+    fn len(self) -> usize { todo() }
+    fn is_empty(self) -> bool { todo() }
+    fn insert(mut self, key: K, value: V) -> Option<V> { todo() }
+    fn get<Q>(self, key: &Q) -> Option<&V> { todo() }
+    fn get_mut<Q>(mut self, key: &Q) -> Option<&mut V> { todo() }
+    fn get_or_default(mut self, key: K) -> &mut V { todo() }
+    fn contains_key<Q>(self, key: &Q) -> bool { todo() }
+    fn remove<Q>(mut self, key: &Q) -> Option<V> { todo() }
+}

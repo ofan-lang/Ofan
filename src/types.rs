@@ -1,0 +1,810 @@
+//! The types and signatures that the ownership stages work with (Parts 4 and 6).
+//!
+//! The model is partial on purpose. A type it cannot express is `Unknown`, and nothing is
+//! ever reported about an `Unknown`, so a valid program is not rejected because the model
+//! is incomplete.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use crate::ast::*;
+use crate::sources::{param_names, region_params};
+
+/// The library signatures, written in the language itself.
+static PRELUDE: LazyLock<File> = LazyLock::new(|| {
+    crate::parse(include_str!("prelude.ofan"))
+        .expect("the prelude parses")
+        .file
+});
+
+/// The region of a reference, or a region argument of a type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Region {
+    /// Not looked at yet: a body is typed first without its regions.
+    Erased,
+    Static,
+    /// A region of a signature: declared, `self`, or one the rules of 6.4 introduce.
+    Named(String),
+    /// A region that the borrow stage solves for.
+    Var(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ty {
+    /// Not modelled. Carries no claim.
+    Unknown,
+    /// An inference variable of the body being lowered.
+    Var(usize),
+    Never,
+    /// A number, `bool`, `char`, `void` or a raw pointer: Copy, and it holds no borrow.
+    Scalar,
+    Str,
+    /// A function type: Copy.
+    Fn,
+    Ref {
+        region: Region,
+        mutable: bool,
+        to: Box<Ty>,
+    },
+    Tuple(Vec<Ty>),
+    Array(Box<Ty>),
+    Slice(Box<Ty>),
+    Adt {
+        name: String,
+        regions: Vec<Region>,
+        args: Vec<Ty>,
+    },
+    Param {
+        name: String,
+        /// Whether a bound makes it Copy, when that is known.
+        copy: Option<bool>,
+    },
+}
+
+impl Ty {
+    pub fn reference(region: Region, mutable: bool, to: Ty) -> Ty {
+        Ty::Ref {
+            region,
+            mutable,
+            to: Box::new(to),
+        }
+    }
+
+    /// Rebuilds the type with every part passed through `f`, from the inside out.
+    pub fn map(&self, f: &mut impl FnMut(Ty) -> Ty) -> Ty {
+        let t = match self {
+            Ty::Ref {
+                region,
+                mutable,
+                to,
+            } => Ty::reference(region.clone(), *mutable, to.map(f)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map(f)).collect()),
+            Ty::Array(t) => Ty::Array(Box::new(t.map(f))),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.map(f))),
+            Ty::Adt {
+                name,
+                regions,
+                args,
+            } => Ty::Adt {
+                name: name.clone(),
+                regions: regions.clone(),
+                args: args.iter().map(|t| t.map(f)).collect(),
+            },
+            other => other.clone(),
+        };
+        f(t)
+    }
+
+    /// Replaces every region.
+    pub fn map_regions(&self, f: &mut impl FnMut(&Region) -> Region) -> Ty {
+        self.map(&mut |t| match t {
+            Ty::Ref {
+                region,
+                mutable,
+                to,
+            } => Ty::Ref {
+                region: f(&region),
+                mutable,
+                to,
+            },
+            Ty::Adt {
+                name,
+                regions,
+                args,
+            } => Ty::Adt {
+                name,
+                regions: regions.iter().map(&mut *f).collect(),
+                args,
+            },
+            other => other,
+        })
+    }
+
+    /// Puts arguments in the place of type and region parameters.
+    pub fn subst(&self, types: &HashMap<String, Ty>, regions: &HashMap<String, Region>) -> Ty {
+        let with_regions = if regions.is_empty() {
+            self.clone()
+        } else {
+            self.map_regions(&mut |r| match r {
+                Region::Named(n) => regions.get(n).unwrap_or(r).clone(),
+                _ => r.clone(),
+            })
+        };
+        with_regions.map(&mut |t| match &t {
+            Ty::Param { name, .. } => types.get(name).cloned().unwrap_or(t),
+            _ => t,
+        })
+    }
+
+    /// The type as a message writes it, when every part has a name.
+    pub fn written(&self) -> Option<String> {
+        Some(match self {
+            Ty::Str => "str".to_string(),
+            Ty::Param { name, .. } => name.clone(),
+            Ty::Ref { mutable, to, .. } => {
+                format!("&{}{}", if *mutable { "mut " } else { "" }, to.written()?)
+            }
+            Ty::Adt { name, args, .. } if args.is_empty() => name.clone(),
+            Ty::Adt { name, args, .. } => {
+                let args: Option<Vec<String>> = args.iter().map(Ty::written).collect();
+                format!("{name}<{}>", args?.join(", "))
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// How a method takes its receiver (6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelfMode {
+    Read,
+    Write,
+    Take,
+    /// A written `self` that the compiler may turn into `mut self`.
+    Inferred,
+}
+
+/// A signature with its regions named as 6.4 says.
+#[derive(Debug, Clone)]
+pub struct Sig {
+    pub name: String,
+    /// The key of the type a method belongs to.
+    pub owner: Option<String>,
+    pub type_params: Vec<String>,
+    /// The receiver and the type of `self`, for a method.
+    pub receiver: Option<(SelfMode, Ty)>,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+#[derive(Debug, Clone)]
+pub struct Adt {
+    /// Each parameter and whether it is a region.
+    pub params: Vec<(String, bool)>,
+    pub movability: Movability,
+    pub has_drop: bool,
+    /// The fields of a struct by name. The payloads of an enum are `Variant.0` and
+    /// `Variant.name`.
+    pub fields: Vec<(String, Ty)>,
+}
+
+impl Adt {
+    pub fn type_args(&self, args: &[Ty]) -> HashMap<String, Ty> {
+        let names = self.params.iter().filter(|(_, region)| !region);
+        names
+            .map(|(n, _)| n.clone())
+            .zip(args.iter().cloned())
+            .collect()
+    }
+
+    pub fn region_args(&self, regions: &[Region]) -> HashMap<String, Region> {
+        let names = self.params.iter().filter(|(_, region)| *region);
+        names
+            .map(|(n, _)| n.clone())
+            .zip(regions.iter().cloned())
+            .collect()
+    }
+}
+
+/// The names that a written type may use.
+#[derive(Clone, Default)]
+pub struct Scope {
+    /// Type parameters, and whether their bounds make them Copy.
+    pub params: HashMap<String, Option<bool>>,
+    pub self_ty: Option<Ty>,
+}
+
+/// The items that the bodies of a file refer to.
+pub struct Items {
+    pub adts: HashMap<String, Adt>,
+    pub fns: HashMap<String, Rc<Sig>>,
+    /// Methods and associated functions by type key and name. `None` when two impls give
+    /// the same name.
+    methods: HashMap<(String, String), Option<Rc<Sig>>>,
+    /// Methods of impls whose type has no key (`impl<T> Show on T`): a call that could
+    /// reach one is not resolved.
+    loose_methods: HashSet<String>,
+    /// Bare variant names and the enum that declares each.
+    pub variants: HashMap<String, String>,
+    /// Constants and statics, which a bare name in a pattern may refer to.
+    pub consts: HashSet<String>,
+    aliases: HashMap<String, Type>,
+    roles: HashMap<String, Vec<bool>>,
+    /// Traits of the file. A bound on one may imply Copy through a supertrait.
+    copy_traits: HashMap<String, bool>,
+}
+
+impl Items {
+    pub fn collect(file: &File) -> Items {
+        let mut items = Items {
+            adts: HashMap::new(),
+            fns: HashMap::new(),
+            methods: HashMap::new(),
+            loose_methods: HashSet::new(),
+            variants: HashMap::new(),
+            consts: HashSet::new(),
+            aliases: HashMap::new(),
+            roles: region_params(&PRELUDE),
+            copy_traits: HashMap::new(),
+        };
+        items.add(&PRELUDE);
+        items.hide(file);
+        items.roles.extend(region_params(file));
+        items.add(file);
+        items
+    }
+
+    /// A declaration or an import of the file hides the prelude name (2.3).
+    fn hide(&mut self, file: &File) {
+        let mut hidden = Vec::new();
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Struct(s) => hidden.push(&s.name.name),
+                ItemKind::Enum(e) => hidden.push(&e.name.name),
+                ItemKind::Trait(t) => hidden.push(&t.name.name),
+                ItemKind::TypeAlias(a) => hidden.push(&a.name.name),
+                ItemKind::Fn(f) => hidden.push(&f.name.name),
+                ItemKind::Use(u) => {
+                    let from_std = |p: &Path| p.segments[0].name.name == "std";
+                    match &u.tree {
+                        UseTree::Single { path, rename } if !from_std(path) => {
+                            let last = &path.segments[path.segments.len() - 1].name;
+                            hidden.push(&rename.as_ref().unwrap_or(last).name);
+                        }
+                        UseTree::Group { prefix, entries } if !from_std(prefix) => {
+                            for (name, rename) in entries {
+                                hidden.push(&rename.as_ref().unwrap_or(name).name);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        for name in hidden {
+            self.adts.remove(name);
+            self.fns.remove(name);
+            self.roles.remove(name);
+            self.variants.retain(|v, e| v != name && e != name);
+            self.methods.retain(|(owner, _), _| owner != name);
+        }
+    }
+
+    fn add(&mut self, file: &File) {
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::TypeAlias(a) if a.generics.is_empty() => {
+                    self.aliases.insert(a.name.name.clone(), a.ty.clone());
+                }
+                ItemKind::Trait(t) => {
+                    let copy = t.supertraits.iter().any(|b| mentions(b, "Copy"));
+                    self.copy_traits.insert(t.name.name.clone(), copy);
+                }
+                ItemKind::Const(c) => {
+                    self.consts.extend(c.name.iter().map(|n| n.name.clone()));
+                }
+                ItemKind::Static(s) => {
+                    self.consts.insert(s.name.name.clone());
+                }
+                // The shell of each type comes first, so that fields may name any type.
+                ItemKind::Struct(s) => self.shell(&s.name.name, &s.generics, s.movability),
+                ItemKind::Enum(e) => self.shell(&e.name.name, &e.generics, e.movability),
+                _ => {}
+            }
+        }
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Struct(s) => {
+                    let scope = self.scope(&[&s.generics], None);
+                    let fields = s
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.name.clone(), self.ty(&f.ty, &scope)))
+                        .collect();
+                    self.set_fields(&s.name.name, fields);
+                }
+                ItemKind::Enum(e) => {
+                    let scope = self.scope(&[&e.generics], None);
+                    let mut fields = Vec::new();
+                    for v in &e.variants {
+                        let variant = &v.name.name;
+                        self.variants.insert(variant.clone(), e.name.name.clone());
+                        match &v.data {
+                            VariantData::Tuple(ts) => {
+                                for (i, t) in ts.iter().enumerate() {
+                                    fields.push((format!("{variant}.{i}"), self.ty(t, &scope)));
+                                }
+                            }
+                            VariantData::Struct(fs) => {
+                                for f in fs {
+                                    let name = format!("{variant}.{}", f.name.name);
+                                    fields.push((name, self.ty(&f.ty, &scope)));
+                                }
+                            }
+                            VariantData::Unit | VariantData::Discriminant(_) => {}
+                        }
+                    }
+                    self.set_fields(&e.name.name, fields);
+                }
+                ItemKind::Fn(f) => {
+                    let scope = self.scope(&[&f.generics], None);
+                    let sig = self.sig(f, &scope, None, false);
+                    self.fns.insert(f.name.name.clone(), Rc::new(sig));
+                }
+                ItemKind::Impl(i) => self.add_impl(i),
+                _ => {}
+            }
+        }
+    }
+
+    fn shell(&mut self, name: &str, generics: &[GenericEntry], movability: Movability) {
+        let roles = self.roles.get(name).cloned().unwrap_or_default();
+        let names = param_names(generics).into_iter();
+        let adt = Adt {
+            params: names
+                .enumerate()
+                .map(|(i, n)| (n, roles.get(i) == Some(&true)))
+                .collect(),
+            movability,
+            has_drop: false,
+            fields: Vec::new(),
+        };
+        self.adts.insert(name.to_string(), adt);
+    }
+
+    fn set_fields(&mut self, name: &str, fields: Vec<(String, Ty)>) {
+        if let Some(adt) = self.adts.get_mut(name) {
+            adt.fields = fields;
+        }
+    }
+
+    fn add_impl(&mut self, i: &ImplDecl) {
+        let scope = self.impl_scope(i);
+        let self_ty = scope.self_ty.clone().unwrap_or(Ty::Unknown);
+        let key = type_key(&self_ty);
+        if let Some(t) = &i.trait_
+            && t.segments.last().is_some_and(|s| s.name.name == "Drop")
+            && let Ty::Adt { name, .. } = &self_ty
+            && let Some(adt) = self.adts.get_mut(name)
+        {
+            adt.has_drop = true;
+        }
+        for item in &i.items {
+            let ItemKind::Fn(f) = &item.kind else {
+                continue;
+            };
+            let name = f.name.name.clone();
+            let Some(key) = &key else {
+                self.loose_methods.insert(name);
+                continue;
+            };
+            let mut inner = self.scope(&[&i.generics, &f.generics], scope.self_ty.clone());
+            inner.self_ty = scope.self_ty.clone();
+            // A trait or an exported method states its receiver; the rest infer it (6.3).
+            let fixed = i.trait_.is_some() || item.vis == Visibility::Pub;
+            let sig = Rc::new(self.sig(f, &inner, Some(key), fixed));
+            self.methods
+                .entry((key.clone(), name))
+                .and_modify(|m| *m = None)
+                .or_insert(Some(sig));
+        }
+    }
+
+    /// The scope of an `impl` header, with the type of `self`.
+    pub fn impl_scope(&self, i: &ImplDecl) -> Scope {
+        let mut scope = self.scope(&[&i.generics], None);
+        scope.self_ty = Some(self.ty(&i.ty, &scope));
+        scope
+    }
+
+    pub fn scope(&self, generics: &[&[GenericEntry]], self_ty: Option<Ty>) -> Scope {
+        let mut params: HashMap<String, Option<bool>> = HashMap::new();
+        for g in generics.iter().flat_map(|g| g.iter()) {
+            let (names, bounds): (Vec<&Ident>, _) = match g {
+                GenericEntry::Param { name, bounds, .. } => (vec![name], bounds),
+                GenericEntry::Group { names, bounds } => (names.iter().collect(), bounds),
+                GenericEntry::Requirement { ty, bounds } => match &ty.kind {
+                    TypeKind::Path(p) if p.segments.len() == 1 => {
+                        (vec![&p.segments[0].name], bounds)
+                    }
+                    _ => continue,
+                },
+            };
+            let copy = self.bounds_imply_copy(bounds);
+            for n in names {
+                let old = params.get(&n.name).copied().unwrap_or(Some(false));
+                let both = match (old, copy) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                };
+                params.insert(n.name.clone(), both);
+            }
+        }
+        Scope { params, self_ty }
+    }
+
+    fn bounds_imply_copy(&self, bounds: &[Bound]) -> Option<bool> {
+        let mut known = Some(false);
+        for b in bounds {
+            if mentions(b, "Copy") {
+                return Some(true);
+            }
+            let name = match b {
+                Bound::Trait { path, .. } if path.segments.len() == 1 => {
+                    path.segments[0].name.name.as_str()
+                }
+                _ => "",
+            };
+            match self.copy_traits.get(name) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                // The traits of the prelude that this stage knows not to imply Copy.
+                None if is_plain_trait(name) => {}
+                None => known = None,
+            }
+        }
+        known
+    }
+
+    /// Builds the signature of a function, naming its regions as 6.4 says.
+    pub fn sig(&self, f: &FnDecl, scope: &Scope, owner: Option<&str>, fixed: bool) -> Sig {
+        let mut receiver = None;
+        let mut params = Vec::new();
+        let mut inputs = Vec::new();
+        for p in &f.params {
+            match p {
+                Param::Receiver(r, _) => {
+                    let mode = match r {
+                        Receiver::Move => SelfMode::Take,
+                        Receiver::Mut => SelfMode::Write,
+                        Receiver::Inferred if fixed => SelfMode::Read,
+                        Receiver::Inferred => SelfMode::Inferred,
+                    };
+                    receiver = Some((mode, scope.self_ty.clone().unwrap_or(Ty::Unknown)));
+                }
+                Param::Typed { ty, .. } => {
+                    let mut own = Vec::new();
+                    let t = self.ty(ty, scope).map_regions(&mut |r| {
+                        let r = match r {
+                            Region::Erased => {
+                                Region::Named(format!("'{}", inputs.len() + own.len()))
+                            }
+                            r => r.clone(),
+                        };
+                        own.push(r.clone());
+                        r
+                    });
+                    if !ruled_out(&t, f.ret.as_ref().map(|r| self.ty(r, scope))) {
+                        inputs.extend(own);
+                    } else {
+                        // Keeps the numbering of the regions apart.
+                        inputs.extend(own.iter().map(|_| Region::Erased));
+                    }
+                    params.push(t);
+                }
+            }
+        }
+        inputs.retain(|r| *r != Region::Erased);
+        let source = match &receiver {
+            Some((SelfMode::Take, _)) => Region::Erased,
+            Some(_) => Region::Named("self".to_string()),
+            None => match inputs.as_slice() {
+                [one] => one.clone(),
+                _ => Region::Erased,
+            },
+        };
+        let ret = match &f.ret {
+            None => Ty::Scalar,
+            Some(t) => self.ty(t, scope).map_regions(&mut |r| match r {
+                Region::Erased => source.clone(),
+                r => r.clone(),
+            }),
+        };
+        Sig {
+            name: f.name.name.clone(),
+            owner: owner.map(str::to_string),
+            type_params: scope.params.keys().cloned().collect(),
+            receiver,
+            params,
+            ret,
+        }
+    }
+
+    /// The model of a written type. Regions that are not written are `Erased`.
+    pub fn ty(&self, ty: &Type, scope: &Scope) -> Ty {
+        match &ty.kind {
+            TypeKind::Void | TypeKind::RawPtr { .. } => Ty::Scalar,
+            TypeKind::Infer | TypeKind::Dyn { .. } | TypeKind::Opaque(_) => Ty::Unknown,
+            TypeKind::Fn { .. } => Ty::Fn,
+            TypeKind::Ref {
+                region,
+                mutable,
+                ty,
+            } => {
+                let region = match region {
+                    None => Region::Erased,
+                    Some(r) => named_region(&r.name),
+                };
+                Ty::reference(region, *mutable, self.ty(ty, scope))
+            }
+            TypeKind::Array { elem, .. } => Ty::Array(Box::new(self.ty(elem, scope))),
+            TypeKind::Slice(t) => Ty::Slice(Box::new(self.ty(t, scope))),
+            TypeKind::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.ty(t, scope)).collect()),
+            TypeKind::Path(p) => {
+                let [seg] = p.segments.as_slice() else {
+                    return Ty::Unknown;
+                };
+                let name = seg.name.name.as_str();
+                if let Some(copy) = scope.params.get(name) {
+                    return Ty::Param {
+                        name: name.to_string(),
+                        copy: *copy,
+                    };
+                }
+                match name {
+                    "Self" => return scope.self_ty.clone().unwrap_or(Ty::Unknown),
+                    "str" => return Ty::Str,
+                    "never" => return Ty::Never,
+                    "bool" | "char" | "void" | "i8" | "i16" | "i32" | "i64" | "isize" | "u8"
+                    | "u16" | "u32" | "u64" | "usize" | "f32" | "f64" => return Ty::Scalar,
+                    _ => {}
+                }
+                if let Some(target) = self.aliases.get(name) {
+                    return self.ty(target, scope);
+                }
+                self.adt_ty(name, seg.args.as_deref().unwrap_or(&[]), scope)
+            }
+        }
+    }
+
+    fn adt_ty(&self, name: &str, written: &[GenericArg], scope: &Scope) -> Ty {
+        let Some(adt) = self.adts.get(name) else {
+            return Ty::Unknown;
+        };
+        let count = adt.params.iter().filter(|(_, region)| *region).count();
+        let mut regions = Vec::new();
+        let mut args = Vec::new();
+        for (i, arg) in written.iter().enumerate() {
+            match arg {
+                GenericArg::Rest(_) => regions = vec![Region::Erased; count],
+                GenericArg::Type(t) => match &t.kind {
+                    TypeKind::Infer => regions.push(Region::Erased),
+                    TypeKind::Path(p)
+                        if regions.len() < count && adt.params.get(i).is_some_and(|p| p.1) =>
+                    {
+                        regions.push(named_region(&p.segments[0].name.name));
+                    }
+                    _ => args.push(self.ty(t, scope)),
+                },
+                GenericArg::Const(_) => args.push(Ty::Scalar),
+            }
+        }
+        regions.resize(count, Region::Erased);
+        args.resize(adt.params.len() - count, Ty::Unknown);
+        Ty::Adt {
+            name: name.to_string(),
+            regions,
+            args,
+        }
+    }
+
+    /// The type of a field, with the arguments of the type put in.
+    pub fn field(&self, ty: &Ty, field: &str) -> Option<Ty> {
+        match ty {
+            Ty::Tuple(ts) => ts.get(field.parse::<usize>().ok()?).cloned(),
+            Ty::Adt {
+                name,
+                regions,
+                args,
+            } => {
+                let adt = self.adts.get(name)?;
+                let (_, t) = adt.fields.iter().find(|(n, _)| n == field)?;
+                Some(t.subst(&adt.type_args(args), &adt.region_args(regions)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The method or associated function `name` of a type, by its key.
+    pub fn method(&self, key: &str, name: &str) -> Lookup {
+        if self.loose_methods.contains(name) {
+            return Lookup::Unclear;
+        }
+        match self.methods.get(&(key.to_string(), name.to_string())) {
+            Some(Some(sig)) => Lookup::Found(sig.clone()),
+            Some(None) => Lookup::Unclear,
+            None => Lookup::Missing,
+        }
+    }
+
+    /// Whether a type is Copy (6.1), or `None` when the model cannot tell.
+    pub fn is_copy(&self, ty: &Ty) -> Option<bool> {
+        self.copy(ty, &mut Vec::new())
+    }
+
+    fn copy(&self, ty: &Ty, open: &mut Vec<String>) -> Option<bool> {
+        match ty {
+            Ty::Unknown | Ty::Var(_) | Ty::Str | Ty::Slice(_) => None,
+            Ty::Never | Ty::Scalar | Ty::Fn => Some(true),
+            Ty::Ref { mutable, .. } => Some(!mutable),
+            Ty::Tuple(ts) => self.all_copy(ts.iter(), open),
+            Ty::Array(t) => self.copy(t, open),
+            Ty::Param { copy, .. } => *copy,
+            Ty::Adt { name, args, .. } => {
+                let adt = self.adts.get(name)?;
+                match adt.movability {
+                    _ if adt.has_drop => Some(false),
+                    Movability::Move => Some(false),
+                    Movability::Copy => self.all_copy(args.iter(), open),
+                    // A type inside itself does not change the answer of the others.
+                    Movability::Inferred if open.contains(name) => Some(true),
+                    Movability::Inferred => {
+                        open.push(name.clone());
+                        let map = adt.type_args(args);
+                        let fields: Vec<Ty> = adt
+                            .fields
+                            .iter()
+                            .map(|(_, t)| t.subst(&map, &HashMap::new()))
+                            .collect();
+                        let all = self.all_copy(fields.iter(), open);
+                        open.pop();
+                        all
+                    }
+                }
+            }
+        }
+    }
+
+    fn all_copy<'a>(
+        &self,
+        parts: impl Iterator<Item = &'a Ty>,
+        open: &mut Vec<String>,
+    ) -> Option<bool> {
+        let mut all = Some(true);
+        for p in parts {
+            match self.copy(p, open) {
+                Some(false) => return Some(false),
+                None => all = None,
+                Some(true) => {}
+            }
+        }
+        all
+    }
+}
+
+pub enum Lookup {
+    Found(Rc<Sig>),
+    /// More than one candidate, or one the model cannot rule out.
+    Unclear,
+    Missing,
+}
+
+/// The name under which the methods of a type are kept.
+pub fn type_key(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Adt { name, .. } => Some(name.clone()),
+        Ty::Str => Some("str".to_string()),
+        Ty::Slice(_) => Some("[]".to_string()),
+        _ => None,
+    }
+}
+
+fn named_region(name: &str) -> Region {
+    match name {
+        "static" => Region::Static,
+        n => Region::Named(n.to_string()),
+    }
+}
+
+/// The closed table of 6.4, for a signature that `sources` has accepted.
+fn ruled_out(input: &Ty, ret: Option<Ty>) -> bool {
+    match (input, ret) {
+        (Ty::Ref { to: a, .. }, Some(Ty::Ref { to: b, .. })) => {
+            **a == Ty::Scalar && *b != Ty::Scalar
+        }
+        _ => false,
+    }
+}
+
+fn mentions(bound: &Bound, name: &str) -> bool {
+    match bound {
+        Bound::Trait { path, .. } => path.segments.last().is_some_and(|s| s.name.name == name),
+        Bound::Group { bounds, .. } => bounds.iter().any(|b| mentions(b, name)),
+    }
+}
+
+fn is_plain_trait(name: &str) -> bool {
+    matches!(
+        name,
+        "Clone"
+            | "Display"
+            | "Debug"
+            | "Equal"
+            | "Order"
+            | "Hash"
+            | "Default"
+            | "Iterator"
+            | "Iterable"
+            | "Fn"
+            | "FnMut"
+            | "FnOnce"
+            | "Send"
+            | "Share"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy_of(src: &str, name: &str) -> Option<bool> {
+        let parsed = crate::parse(src).expect("the test source parses");
+        let items = Items::collect(&parsed.file);
+        items.is_copy(&items.adt_ty(name, &[], &Scope::default()))
+    }
+
+    #[test]
+    fn a_struct_of_copy_parts_is_copy() {
+        assert_eq!(copy_of("struct P { x: i32, y: f64 }\n", "P"), Some(true));
+        assert_eq!(copy_of("struct P { x: String }\n", "P"), Some(false));
+        assert_eq!(copy_of("move struct P { x: i32 }\n", "P"), Some(false));
+        assert_eq!(copy_of("struct P<r1> { x: &r1 str }\n", "P"), Some(true));
+        assert_eq!(
+            copy_of("struct P<r1> { x: &r1 mut i32 }\n", "P"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn an_enum_follows_its_payloads() {
+        assert_eq!(copy_of("enum E { A(i32), B }\n", "E"), Some(true));
+        assert_eq!(
+            copy_of("enum E { A(i32), B { s: String } }\n", "E"),
+            Some(false)
+        );
+        assert_eq!(copy_of("enum T { Leaf, Node(Box<T>) }\n", "T"), Some(false));
+    }
+
+    #[test]
+    fn a_type_with_drop_is_never_copy() {
+        let src = "struct G { n: i32 }\nimpl Drop on G { fn drop(mut self) {} }\n";
+        assert_eq!(copy_of(src, "G"), Some(false));
+    }
+
+    #[test]
+    fn a_part_that_is_not_known_leaves_the_answer_open() {
+        assert_eq!(copy_of("struct P { x: Mystery }\n", "P"), None);
+        assert_eq!(
+            copy_of("struct P { x: Mystery, y: String }\n", "P"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_declaration_of_the_file_hides_the_prelude() {
+        assert_eq!(copy_of("struct Vec { n: i32 }\n", "Vec"), Some(true));
+    }
+}

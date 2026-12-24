@@ -18,6 +18,7 @@ pub mod resolve;
 pub mod sources;
 pub mod token;
 pub mod typeck;
+pub mod types;
 
 pub use diag::{Diagnostic, Severity, Span};
 
