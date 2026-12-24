@@ -76,7 +76,7 @@ impl<'a> Rules<'a> {
     /// own `Drop` does.
     fn drop_uses(&self, ty: &Ty, open: &mut Vec<String>) -> bool {
         match ty {
-            Ty::Tuple(ts) => ts.iter().any(|t| self.drop_uses(t, open)),
+            Ty::Tuple(ts) | Ty::Closure(ts) => ts.iter().any(|t| self.drop_uses(t, open)),
             Ty::Array(t) => self.drop_uses(t, open),
             Ty::Adt {
                 name,
@@ -372,10 +372,16 @@ impl Solver<'_> {
     // ---- relations ----
 
     fn outlives(&mut self, a: &Region, b: &Region) {
-        if let (Region::Var(a), Region::Var(b)) = (a, b)
+        // The type of a field may name `static`, which is the first region of every body.
+        let number = |r: &Region| match r {
+            Region::Var(v) => Some(*v),
+            Region::Static => Some(0),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (number(a), number(b))
             && a != b
         {
-            self.edges.push((*a, *b));
+            self.edges.push((a, b));
         }
     }
 
@@ -398,7 +404,16 @@ impl Solver<'_> {
                 }
                 self.flow(x, y, exact || *mutable);
             }
-            (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+            (_, Ty::Dyn(region)) => {
+                // What stands behind a `dyn` lives at least as long as its region says.
+                for r in regions_of(from) {
+                    self.outlives(&r, region);
+                    if exact && matches!(from, Ty::Dyn(_)) {
+                        self.outlives(region, &r);
+                    }
+                }
+            }
+            (Ty::Tuple(xs), Ty::Tuple(ys)) | (Ty::Closure(xs), Ty::Closure(ys)) => {
                 for (x, y) in xs.iter().zip(ys) {
                     self.flow(x, y, exact);
                 }
@@ -957,6 +972,9 @@ impl Solver<'_> {
                 .then(|| l.name.clone())
                 .flatten()
         });
+        if let Some(d) = self.escaping_closure(loan, ended.name.as_deref()) {
+            return d;
+        }
         if self.values[loan.region].has(self.points)
             && let Some(d) = self.promised_static(loan, ended.name.as_deref())
         {
@@ -1012,13 +1030,78 @@ impl Solver<'_> {
         .with_help(format!("declare `{name}` outside the block, or clone what you need"))
     }
 
+    /// The first field that asks for `static` and gets this borrow.
+    fn static_field(&self, loan: &Loan) -> Option<&str> {
+        let reached = self.reached(loan.region);
+        let gets_it = |op: &Operand| {
+            let (Operand::Copy(p) | Operand::Value(p)) = op else {
+                return false;
+            };
+            regions_of(&self.ty(p))
+                .iter()
+                .any(|r| matches!(r, Region::Var(v) if reached.contains(v)))
+        };
+        let mut stmts = self.body.blocks.iter().flat_map(|b| &b.stmts);
+        stmts.find_map(|s| {
+            let StmtKind::Assign(to, Rvalue::Make(parts)) = &s.kind else {
+                return None;
+            };
+            parts.iter().find_map(|(step, op)| {
+                let part = project(self.rules.items, self.ty(to), std::slice::from_ref(step));
+                match step {
+                    Proj::Field(f)
+                        if gets_it(op) && regions_of(&part).contains(&Region::Static) =>
+                    {
+                        Some(f.as_str())
+                    }
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    /// A closure that borrows a variable and outlives it (6.2).
+    fn escaping_closure(&self, loan: &Loan, source: Option<&str>) -> Option<Diagnostic> {
+        let StmtKind::Assign(to, _) = &self.body.blocks[loan.at.0].stmts[loan.at.1].kind else {
+            return None;
+        };
+        if self.body.locals[to.local].kind != LocalKind::Capture {
+            return None;
+        }
+        let source = source?;
+        let field = self.static_field(loan);
+        let is_static = self.values[loan.region].has(self.points);
+        let message = match field {
+            Some(f) if is_static => {
+                format!("the closure borrows `{source}` and `{f}` is `static`")
+            }
+            _ if is_static => {
+                format!("the closure borrows `{source}`, and the box outlives `{source}`")
+            }
+            _ => format!("the closure borrows `{source}` and outlives it"),
+        };
+        Some(Diagnostic::error(loan.span, message).with_help("`move fn` or `copy fn`"))
+    }
+
     /// A borrow that goes into a variable whose written type asks for `static`.
     fn promised_static(&self, loan: &Loan, source: Option<&str>) -> Option<Diagnostic> {
+        let source = source?;
+        if let Some(field) = self.static_field(loan) {
+            return Some(
+                Diagnostic::error(
+                    loan.span,
+                    format!(
+                        "`{field}` promises `static` references, but a reference to `{source}` goes into it"
+                    ),
+                )
+                .with_help("give the field an owned type"),
+            );
+        }
         let holder =
             self.body.locals.iter().find(|l| {
                 l.kind == LocalKind::Let && regions_of(&l.ty).contains(&Region::Var(0))
             })?;
-        let (holder, source) = (holder.name.as_deref()?, source?);
+        let holder = holder.name.as_deref()?;
         let stmts = &self.body.blocks[loan.at.0].stmts[loan.at.1..];
         let call = stmts.iter().find_map(|s| match &s.kind {
             StmtKind::Assign(_, Rvalue::Call { sig, args, .. }) if args.len() > 1 => Some(format!(
@@ -1049,11 +1132,10 @@ impl Solver<'_> {
         adt.has_drop.then(|| field.clone())
     }
 
-    /// The local in use after a point that keeps a borrow alive: one with a name first.
-    fn holder(&self, l: usize, at: Point) -> Option<LocalId> {
-        // The regions that the borrow flowed into.
-        let mut reached = HashSet::from([self.loans[l].region]);
-        let mut work = vec![self.loans[l].region];
+    /// The regions that a borrow flowed into.
+    fn reached(&self, start: usize) -> HashSet<usize> {
+        let mut reached = HashSet::from([start]);
+        let mut work = vec![start];
         while let Some(a) = work.pop() {
             // A region of the signature is where the borrow leaves the body.
             if a < self.free.len() {
@@ -1065,6 +1147,12 @@ impl Solver<'_> {
                 }
             }
         }
+        reached
+    }
+
+    /// The local in use after a point that keeps a borrow alive: one with a name first.
+    fn holder(&self, l: usize, at: Point) -> Option<LocalId> {
+        let reached = self.reached(self.loans[l].region);
         let p = self.point(at);
         let holds = |id: &usize| {
             regions_of(&self.body.locals[*id].ty)
@@ -1083,7 +1171,12 @@ impl Solver<'_> {
             .filter(|id| self.live[after].has(*id) || self.live[p].has(*id))
             .filter(holds)
             .collect();
-        let named = |id: &&usize| self.body.locals[**id].kind != LocalKind::Temp;
+        let named = |id: &&usize| {
+            !matches!(
+                self.body.locals[**id].kind,
+                LocalKind::Temp | LocalKind::Capture
+            )
+        };
         live.iter().find(named).or(live.first()).copied()
     }
 
@@ -1498,6 +1591,52 @@ mod tests {
         );
         fine(
             "fn f(v: &mut Vec<Mob>) { let other = Mob { hp = v[1].hp, name = v[1].name.clone() }; hit(&mut v[0], &other); }",
+        );
+    }
+
+    #[test]
+    fn a_closure_borrows_what_it_uses() {
+        fine("fn run<F>(f: F) {}\nfn f() { let mut n = 0; run(fn() { n += 1; }); print(n); }");
+        assert_eq!(
+            one(
+                "fn run<F>(f: F) {}\nfn f(v: &mut Vec<Mob>) { let c = fn() { print(v.len()); }; v.clear(); run(c); }"
+            ),
+            "`v` is changed while `c` still borrows it"
+        );
+        // Each path is a capture of its own.
+        fine(
+            "fn run<F>(f: F) {}\nfn f(g: &mut Game) { let c = fn() { print(g.score); }; g.log.clear(); run(c); }",
+        );
+    }
+
+    #[test]
+    fn a_closure_that_outlives_what_it_borrows_is_an_error() {
+        let push = |kind: &str| {
+            format!(
+                "fn f(v: &mut Vec<Box<dyn Fn<fn()>>>) {{ let n = 3; v.push(Box::new({kind}fn() {{ print(n); }})); }}"
+            )
+        };
+        assert_eq!(
+            one(&push("")),
+            "the closure borrows `n`, and the box outlives `n`"
+        );
+        fine(&push("copy "));
+        // In a body the region of a `dyn` is inferred.
+        fine("fn f() { let n = 3; let b: Box<dyn Fn<fn()>> = Box::new(fn() { print(n); }); b(); }");
+    }
+
+    #[test]
+    fn a_static_field_takes_no_borrow() {
+        let decl = "struct Page { title: &static str }\n";
+        fine(&format!(
+            "{decl}fn f() {{ let p = Page {{ title = \"a\" }}; }}"
+        ));
+        let e = errors(&format!(
+            "{decl}fn f() {{ let s = String::new(); let p = Page {{ title = s.as_str() }}; }}\n"
+        ));
+        assert_eq!(
+            e,
+            ["`title` promises `static` references, but a reference to `s` goes into it"]
         );
     }
 

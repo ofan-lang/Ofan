@@ -9,7 +9,8 @@
 //! from (6.4), and checks moves (6.1, 6.5) and borrows (6.2, 6.7, 6.8). A file with an error
 //! in one of these stages is rejected. A file that passes them is reported as unsupported:
 //! inference is only partial, and the ownership stages say nothing about the values they
-//! cannot type, about closures, or about what a stored format literal borrows.
+//! cannot type, about uses that stay inside the body of a closure, or about what a stored
+//! format literal borrows.
 
 pub mod ast;
 pub mod body;

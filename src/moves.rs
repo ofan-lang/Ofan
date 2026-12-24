@@ -298,6 +298,15 @@ impl Checker<'_> {
         }
     }
 
+    /// The path that a closure moves, when the move at this point is a capture.
+    fn closure_path(&self, at: Point) -> Option<&str> {
+        let StmtKind::Assign(to, _) = &self.body.blocks[at.0].stmts[at.1].kind else {
+            return None;
+        };
+        let local = &self.body.locals[to.local];
+        (local.kind == LocalKind::Capture).then(|| local.name.as_deref().unwrap_or(""))
+    }
+
     fn describe(
         &self,
         m: usize,
@@ -324,6 +333,23 @@ impl Checker<'_> {
             ));
         }
         let line = line_col(self.text, moved.span.lo).0;
+        if let Some(path) = self.closure_path(moved.at) {
+            if path.is_empty() || path == name {
+                return Diagnostic::error(
+                    span,
+                    format!("`{name}` was moved into the closure on line {line}"),
+                )
+                .with_help(format!(
+                    "`let own = {name}.clone();` before the closure, and `own` inside"
+                ));
+            }
+            let field = path.rsplit('.').next().unwrap_or(path);
+            return Diagnostic::error(
+                span,
+                format!("`{name}` was moved into the closure, which moves `{path}` (a move takes the whole variable)"),
+            )
+            .with_help(format!("`let {field} = {path};` before the closure, and `{field}` inside"));
+        }
         if moved.at == at {
             return Diagnostic::error(
                 span,
@@ -497,6 +523,27 @@ mod tests {
             errors("fn f<T>(t: T) {\n    let a = t;\n    let b = t;\n}\n"),
             ["`t` was moved on line 2"]
         );
+    }
+
+    #[test]
+    fn a_closure_takes_the_whole_variable() {
+        assert_eq!(
+            errors(&with(
+                "fn f(p: P) {\n    let c = fn() { eat(p.name) };\n    print(p.n);\n}"
+            )),
+            [
+                "`p` was moved into the closure, which moves `p.name` (a move takes the whole variable)"
+            ]
+        );
+        assert_eq!(
+            errors(&with(
+                "fn f(s: String) {\n    let c = move fn() { print(s.len()) };\n    eat(s);\n}"
+            )),
+            ["`s` was moved into the closure on line 5"]
+        );
+        fine(&with(
+            "fn f(s: String) { let c = fn() { print(s.len()) }; eat(s); }",
+        ));
     }
 
     #[test]

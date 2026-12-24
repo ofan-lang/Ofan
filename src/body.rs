@@ -141,6 +141,9 @@ pub enum LocalKind {
     /// A place held for reading while the arguments of a method call or the right side of
     /// an assignment run (6.2). It has the name of the method, if there is one.
     Held,
+    /// What a closure captures. When the capture is a move, its name is the path that the
+    /// body of the closure moves.
+    Capture,
     Temp,
 }
 
@@ -460,7 +463,9 @@ impl Lower<'_> {
             (Ty::Ref { to: a, .. }, Ty::Ref { to: b, .. })
             | (Ty::Array(a), Ty::Array(b))
             | (Ty::Slice(a), Ty::Slice(b)) => self.unify(a, b),
-            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
+            (Ty::Tuple(xs), Ty::Tuple(ys)) | (Ty::Closure(xs), Ty::Closure(ys))
+                if xs.len() == ys.len() =>
+            {
                 xs.iter().zip(ys).for_each(|(x, y)| self.unify(x, y));
             }
             (
@@ -642,7 +647,14 @@ impl Lower<'_> {
                 }
             }
             crate::ast::StmtKind::Let { pat, ty, init } => {
-                let written = ty.as_ref().map(|t| self.items.ty(t, &self.scope));
+                // In a body the region of a `dyn` is inferred (6.7).
+                let written = ty.as_ref().map(|t| {
+                    let t = self.items.ty(t, &self.scope);
+                    t.map_regions(&mut |r| match r {
+                        Region::Default => Region::Erased,
+                        r => r.clone(),
+                    })
+                });
                 let is_written = written.is_some();
                 let ty = written.clone().unwrap_or_else(|| self.var());
                 // The bindings belong to the scope around the `let`, and its temporaries
@@ -1217,11 +1229,12 @@ impl Lower<'_> {
                 self.current = exit;
                 (Operand::Const, Ty::Scalar)
             }
-            ExprKind::Closure { params, body, .. } => {
-                let used = self.closure(params, body);
-                let ops = used.into_iter().map(Operand::Peek).collect();
-                self.result(Rvalue::Other(ops), Ty::Unknown, span)
-            }
+            ExprKind::Closure {
+                movability,
+                params,
+                body,
+                ..
+            } => self.closure(*movability, params, body, span),
             ExprKind::Return(value) => {
                 if let Some(v) = value {
                     let ret = self.locals[self.result].ty.clone();
@@ -1731,10 +1744,15 @@ impl Lower<'_> {
         }
     }
 
-    /// The variables that a closure uses from around it. The body is lowered apart, to
-    /// resolve its names, and then dropped: captures come with a later stage, and until
-    /// then a closure only counts as a use of these variables.
-    fn closure(&mut self, params: &[ClosureParam], body: &Expr) -> Vec<LocalId> {
+    /// Lowers a closure to the value that holds its captures (6.2). Its body is lowered
+    /// apart, to resolve its names and find how it uses the places around it.
+    fn closure(
+        &mut self,
+        movability: Movability,
+        params: &[ClosureParam],
+        body: &Expr,
+        span: Span,
+    ) -> (Operand, Ty) {
         let first_own = self.locals.len();
         let outer = (
             std::mem::replace(&mut self.blocks, vec![Block::default()]),
@@ -1759,20 +1777,13 @@ impl Lower<'_> {
         self.discard(op, body.span);
         self.names.pop();
 
-        let mut used = Vec::new();
-        for s in self.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
-            if let StmtKind::Peek(l) = s.kind {
-                used.push(l);
-            }
-            used.extend(operands(&s.kind).iter().filter_map(|op| match op {
-                Operand::Peek(l) => Some(*l),
-                _ => None,
-            }));
-            used.extend(places_mut(&mut s.kind).iter().map(|p| p.local));
-        }
-        used.retain(|l| *l < first_own);
-        used.sort_unstable();
-        used.dedup();
+        let uses: Vec<(Place, Capture)> = self
+            .blocks
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .flat_map(|s| self.outside_uses(&s.kind))
+            .filter(|(p, _)| p.local < first_own)
+            .collect();
         (
             self.blocks,
             self.current,
@@ -1781,7 +1792,90 @@ impl Lower<'_> {
             self.flexible,
             self.result,
         ) = outer;
-        used
+
+        let mut ops = Vec::new();
+        for (place, how) in captures(uses, movability) {
+            let ty = self.place_ty(&place).erased();
+            // A place that is not owned cannot move, whatever the closure asks: the model
+            // leaves that to a later stage.
+            let owned = !place.proj.contains(&Proj::Deref);
+            let (rv, ty, name) = match how {
+                Capture::Unclear => {
+                    ops.push(Operand::Peek(place.local));
+                    continue;
+                }
+                Capture::Move(_)
+                    if !owned || self.locals[place.local].kind == LocalKind::Binding =>
+                {
+                    ops.push(Operand::Peek(place.local));
+                    continue;
+                }
+                Capture::Move(path) => (Rvalue::Use(Operand::Value(place)), ty, Some(path)),
+                Capture::Copy => (Rvalue::Use(Operand::Copy(place)), ty, None),
+                Capture::Borrow(access) => {
+                    let mutable = access != Access::Shared;
+                    let ty = Ty::reference(Region::Erased, mutable, ty);
+                    (Rvalue::Borrow(access, place), ty, None)
+                }
+            };
+            let id = self.local(name.as_deref(), ty, span, LocalKind::Capture);
+            self.scope_locals().push(id);
+            self.emit(StmtKind::Assign(Place::local(id), rv), span);
+            ops.push(Operand::Value(Place::local(id)));
+        }
+        let types = ops.iter().map(|op| match op {
+            Operand::Value(p) => self.locals[p.local].ty.clone(),
+            _ => Ty::Unknown,
+        });
+        let ty = Ty::Closure(types.collect());
+        let parts = ops.into_iter().enumerate();
+        let parts = parts.map(|(i, op)| (Proj::Field(i.to_string()), op));
+        self.result(Rvalue::Make(parts.collect()), ty, span)
+    }
+
+    /// How a statement of a closure uses each place, as a capture of it.
+    fn outside_uses(&self, kind: &StmtKind) -> Vec<(Place, Capture)> {
+        let read = || Capture::Borrow(Access::Shared);
+        let mut out = Vec::new();
+        for op in operands(kind) {
+            match op {
+                Operand::Value(p) => {
+                    let how = match self.items.is_copy(&self.deep(&self.place_ty(p))) {
+                        Some(true) => read(),
+                        Some(false) => Capture::Move(self.path_text(p)),
+                        None => Capture::Unclear,
+                    };
+                    out.push((p.clone(), how));
+                }
+                Operand::Copy(p) => out.push((p.clone(), read())),
+                Operand::Peek(l) => out.push((Place::local(*l), Capture::Unclear)),
+                Operand::Const => {}
+            }
+        }
+        match kind {
+            StmtKind::Assign(to, rv) => {
+                if let Rvalue::Borrow(access, p) = rv {
+                    out.push((p.clone(), Capture::Borrow(access.clone())));
+                }
+                out.push((to.clone(), Capture::Borrow(Access::Mut)));
+            }
+            StmtKind::Read(p) | StmtKind::Test(p) => out.push((p.clone(), read())),
+            StmtKind::Peek(l) => out.push((Place::local(*l), Capture::Unclear)),
+            StmtKind::End(_) | StmtKind::Nop => {}
+        }
+        out
+    }
+
+    fn path_text(&self, p: &Place) -> String {
+        let mut out = self.locals[p.local].name.clone().unwrap_or_default();
+        for step in &p.proj {
+            if let Proj::Field(f) = step
+                && !f.contains('.')
+            {
+                out = format!("{out}.{f}");
+            }
+        }
+        out
     }
 
     fn try_(&mut self, inner: &Expr, span: Span) -> (Operand, Ty) {
@@ -1964,6 +2058,70 @@ impl Lower<'_> {
     }
 }
 
+/// How a closure captures a place.
+#[derive(Debug, Clone, PartialEq)]
+enum Capture {
+    Borrow(Access),
+    Copy,
+    /// The whole variable moves, because the body moves this path of it.
+    Move(String),
+    Unclear,
+}
+
+/// Joins the uses of a closure body into its captures: one for each path, up to an index
+/// or a method call on what it holds, and the strongest use wins.
+fn captures(uses: Vec<(Place, Capture)>, movability: Movability) -> Vec<(Place, Capture)> {
+    let mut out: Vec<(Place, Capture)> = Vec::new();
+    for (mut place, how) in uses {
+        let whole = matches!(how, Capture::Move(_) | Capture::Unclear);
+        let end = place
+            .proj
+            .iter()
+            .position(|s| matches!(s, Proj::Index | Proj::View));
+        let end = end.unwrap_or(place.proj.len());
+        place
+            .proj
+            .truncate(if whole || movability == Movability::Move {
+                0
+            } else {
+                end
+            });
+        let how = match (movability, how) {
+            (_, Capture::Unclear) => Capture::Unclear,
+            (Movability::Move, Capture::Move(path)) => Capture::Move(path),
+            (Movability::Move, _) => Capture::Move(String::new()),
+            (Movability::Copy, _) => Capture::Copy,
+            (Movability::Inferred, how) => how,
+        };
+        // The paths that overlap become one: the shorter place, with the stronger use.
+        let mut merged = (place, how);
+        out.retain(|(p, h)| {
+            if !p.is_prefix_of(&merged.0) && !merged.0.is_prefix_of(p) {
+                return true;
+            }
+            if p.proj.len() < merged.0.proj.len() {
+                merged.0 = p.clone();
+            }
+            if rank(h) >= rank(&merged.1) {
+                merged.1 = h.clone();
+            }
+            false
+        });
+        out.push(merged);
+    }
+    out
+}
+
+fn rank(c: &Capture) -> u8 {
+    match c {
+        Capture::Borrow(Access::Shared) | Capture::Copy => 0,
+        Capture::Borrow(Access::Receiver(..)) => 1,
+        Capture::Borrow(Access::Mut) => 2,
+        Capture::Move(_) => 3,
+        Capture::Unclear => 4,
+    }
+}
+
 /// A binding over an owned place takes its part when the arm uses it by value. Then every
 /// use of the binding is a use of the part, and there is no borrow.
 fn settle(body: &mut Body, items: &Items, f: &Flexible) {
@@ -2068,6 +2226,8 @@ fn scrutinee_bind(e: &Expr) -> Bind {
 fn same_head(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::Unknown | Ty::Var(_), _) | (_, Ty::Unknown | Ty::Var(_)) => true,
+        // Any value converts to a `dyn` behind a reference.
+        (_, Ty::Dyn(_)) => true,
         (Ty::Adt { name: a, .. }, Ty::Adt { name: b, .. }) => a == b,
         (Ty::Param { name: a, .. }, Ty::Param { name: b, .. }) => a == b,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
