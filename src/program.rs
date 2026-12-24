@@ -1487,12 +1487,16 @@ impl Program {
         if matches!(t_.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
             let name = t_.name.as_str();
             if let Ty::Ref(mutable, inner) = t {
-                // `&F` is `Fn`; `&mut F` is `FnMut`; both reach `FnOnce` through the supers.
-                let ok = match name {
-                    "Fn" => !mutable,
-                    _ => true,
+                // `&F` is a closure exactly when `F` is `Fn`, and then it is all three
+                // traits. `&mut F` is one exactly when `F` is `FnMut`, and then it is
+                // `FnMut` and `FnOnce` but never `Fn` (4.10).
+                let (needed, allowed) = if *mutable {
+                    ("FnMut", name != "Fn")
+                } else {
+                    ("Fn", true)
                 };
-                return ok && self.implements(inner, tr, args, env).is_some();
+                let needed = self.lang_trait(needed);
+                return allowed && self.implements(inner, needed, args, env).is_some();
             }
             if let Ty::Adt(id, bargs) = t
                 && self.adts[*id].name == "Box"

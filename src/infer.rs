@@ -335,6 +335,9 @@ impl<'a> Infer<'a> {
             (Ty::Adt(i, x), Ty::Adt(j, y)) if i == j => {
                 x.iter().zip(y.iter()).all(|(a, b)| self.unify(a, b))
             }
+            (Ty::Fn(x, r), Ty::Fn(y, s)) if x.len() == y.len() => {
+                x.iter().zip(y.iter()).all(|(a, b)| self.unify(a, b)) && self.unify(r, s)
+            }
             _ => false,
         }
     }
@@ -2959,6 +2962,21 @@ impl<'a> Infer<'a> {
             if !fits {
                 let msg = format!("`{}` does not fit `{}`", self.src(l.span), self.show(&l.ty));
                 return error(l.span, msg, "");
+            }
+        }
+        // A type parameter that appears in the signature of an `Fn`, `FnMut` or `FnOnce`
+        // requirement is fixed by the function the requirement is proved with (parameters
+        // fixed, Part 3): unify the required signature with the function's own type.
+        for (need, _) in &self.needs.clone() {
+            if matches!(
+                self.p.traits[need.trait_].name.as_str(),
+                "Fn" | "FnMut" | "FnOnce"
+            ) && let Some(sig) = need.args.first()
+            {
+                let subject = self.deep(&need.ty);
+                if let Ty::Fn(..) = subject.peeled() {
+                    self.unify(&subject.peeled().clone(), sig);
+                }
             }
         }
         let unknown = |t: &Ty| t.any(&mut |t| matches!(t, Ty::Var(_) | Ty::Infer));

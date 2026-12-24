@@ -356,6 +356,44 @@ fn main() {
 }
 
 #[test]
+fn a_requirement_signature_fixes_the_result_type() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn a<T, U, F needs Fn<fn(T) -> U>>(f: F, x: T) -> U { f(x) }
+fn main() { print(a(double, 4)); }   # the parameter in the result is fixed by `double`
+"#,
+        "8",
+    );
+}
+
+#[test]
+fn a_reference_meets_only_the_right_fn_trait() {
+    // `&F` is `Fn`, so it is never `FnMut` unless `F` is `Fn`.
+    let shared = r#"
+fn id(x: i32) -> i32 { x }
+fn two<G needs FnMut<fn(i32) -> i32>>(mut g: G) -> i32 { g(1) }
+fn bad<F needs FnMut<fn(i32) -> i32>>(f: F) -> i32 { two(&f) }
+fn main() { print(bad(id)); }
+"#;
+    let Ended::Rejected(d) = execute(shared).0 else {
+        panic!("`&F` wrongly accepted as `FnMut`")
+    };
+    assert_eq!(d[0].message, "`&F` does not implement `FnMut`");
+    // `&mut F` is `FnMut`, so it is `FnOnce`, but never `Fn`.
+    let mutable = r#"
+fn id(x: i32) -> i32 { x }
+fn one<G needs FnOnce<fn(i32) -> i32>>(g: G) -> i32 { g(1) }
+fn bad<F needs FnOnce<fn(i32) -> i32>>(mut f: F) -> i32 { one(&mut f) }
+fn main() { print(bad(id)); }
+"#;
+    let Ended::Rejected(d) = execute(mutable).0 else {
+        panic!("`&mut F` wrongly accepted as `FnOnce`")
+    };
+    assert_eq!(d[0].message, "`&mut F` does not implement `FnOnce`");
+}
+
+#[test]
 fn nothing_runs_before_everything_is_supported() {
     let (ended, out, _) = execute("fn main() { print(1); let f = fn(x) x + 1; }");
     assert!(matches!(ended, Ended::Unsupported(_, what) if what == "closures"));
