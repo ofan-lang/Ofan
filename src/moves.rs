@@ -547,6 +547,51 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_element_is_quoted_without_the_text_around_it() {
+        let two = "fn two(a: String, b: String) {}\n";
+        let cases = [
+            ("fn f(v: Vec<String>) { print(@); }", "v[0]"),
+            ("fn f(v: Vec<P>) { eat(@); }", "v[0].name"),
+            (
+                "fn f(v: Vec<Vec<String>>, i: usize) { print(@); }",
+                "v[i + 1][0]",
+            ),
+            ("fn f(v: Vec<String>) { two(v[0].clone(), @); }", "v[1]"),
+            (
+                "fn f(v: Vec<String>) { let p = P { name = @, n = 1 }; }",
+                "v[0]",
+            ),
+            ("fn f(v: Vec<String>) { let w = [@]; }", "v[0]"),
+            ("fn f(v: Vec<String>) { let s = @ + \"!\"; }", "v[0]"),
+        ];
+        for (body, element) in cases {
+            let write = |by: &str| with(&format!("{two}{}", body.replace('@', by)));
+            let CheckOutcome::Rejected(d) = check(&write(element)) else {
+                panic!("no error in {body}");
+            };
+            let message = format!("cannot move `{element}` out of an index");
+            assert_eq!(d.len(), 1, "{body}");
+            assert_eq!(d[0].message, message, "{body}");
+            let help = d[0].help.clone().expect("the error has a help");
+            // The first help works when it is applied.
+            let fix = help.split('`').nth(1).expect("a fix between backticks");
+            assert_eq!(fix, format!("{element}.clone()"));
+            fine(&write(fix));
+        }
+        fine("fn f(v: Vec<String>) { print(&v[0]); }\n");
+        fine("fn f(v: Vec<i32>) { print(v[0]); print(v[0]); }\n");
+    }
+
+    #[test]
+    fn a_binding_over_an_element_is_the_name_in_the_error() {
+        assert_eq!(
+            errors("fn f(v: Vec<String>) { match v[0] { s => print(s) } }\n"),
+            ["`s` is part of a borrowed value and cannot be moved out of it"]
+        );
+        fine("fn f(v: Vec<String>) { match v[0] { s => print(&s) } }\n");
+    }
+
+    #[test]
     fn an_assertion_takes_neither_side() {
         fine("fn f(s: String) { assert_eq(s, \"ana\"); print(s); }\n");
     }
