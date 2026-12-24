@@ -130,7 +130,10 @@ struct Infer<'a> {
     /// Every loop of the body, and the ones that are open.
     loops: Vec<Loop>,
     open: Vec<LoopId>,
+    calls: Vec<Callee>,
     needs: Vec<(Need, Span)>,
+    /// Options of holes, with the type of the value.
+    options: Vec<(Options, TyId, Span)>,
     literals: Vec<Literal>,
     /// Locals used by value, with the type of the part that is used.
     uses: Vec<(LocalId, TyId)>,
@@ -174,7 +177,9 @@ impl<'a> Infer<'a> {
             names: vec![HashMap::new()],
             loops: Vec::new(),
             open: Vec::new(),
+            calls: Vec::new(),
             needs: Vec::new(),
+            options: Vec::new(),
             literals: Vec::new(),
             uses: Vec::new(),
             bindings: Vec::new(),
@@ -317,6 +322,11 @@ impl<'a> Infer<'a> {
 
     fn is_lang(&self, t: &Ty, name: &str) -> bool {
         matches!(t, Ty::Adt(id, _) if self.p.adts[*id].library && self.p.adts[*id].name == name)
+    }
+
+    fn reach(&mut self, callee: Callee) -> CallId {
+        self.calls.push(callee);
+        self.calls.len() - 1
     }
 
     fn need(&mut self, ty: &Ty, trait_: &str, span: Span) {
@@ -1247,7 +1257,7 @@ impl<'a> Infer<'a> {
             }
             Lit::Str(s) => {
                 let ty = Ty::reference(false, Ty::Str);
-                self.expr(Kind::Str(s.as_str().into()), ty, span)
+                self.expr(Kind::Str(Rc::new(s.clone())), ty, span)
             }
             Lit::Char(c) => self.expr(Kind::Char(*c), Ty::Char, span),
             Lit::Bool(b) => self.expr(Kind::Bool(*b), Ty::Bool, span),
@@ -1267,13 +1277,12 @@ impl<'a> Infer<'a> {
                 } => {
                     let value = self.place(expr)?;
                     let ty = self.of(&value);
-                    let debug = options.as_ref().is_some_and(|o| o.ends_with('?'));
+                    let options = options.as_deref().map(Options::read).unwrap_or_default();
+                    let debug = options.form == Some('?');
                     self.need(&ty, if debug { "Debug" } else { "Display" }, *span);
+                    self.options.push((options.clone(), value.ty, *span));
                     let value = self.borrow(value, false);
-                    out.push(Part::Hole {
-                        value,
-                        options: options.clone(),
-                    });
+                    out.push(Part::Hole { value, options });
                 }
             }
         }
@@ -1402,7 +1411,8 @@ impl<'a> Infer<'a> {
         let mut ids = vec![self.ty(t.clone())];
         ids.extend(rhs.map(|r| self.ty(r.clone())));
         let f = self.p.traits[tr].fns[method];
-        Ok(self.expr(Kind::Call(Callee::Trait(tr, f, ids), args), out, span))
+        let call = self.reach(Callee::Trait(tr, f, ids));
+        Ok(self.expr(Kind::Call(call, args), out, span))
     }
 
     fn binary(&mut self, op: BinOp, a: &Ast, b: &Ast, span: Span) -> Res<Expr> {
@@ -1705,7 +1715,7 @@ impl<'a> Infer<'a> {
             let (y, rhs) = self.right(y);
             let ids = vec![self.ty(ty.clone()), self.ty(rhs)];
             let f = self.p.traits[tr].fns[&format!("{method}_assign")];
-            let kind = Kind::Call(Callee::Trait(tr, f, ids), vec![me, y]);
+            let kind = Kind::Call(self.reach(Callee::Trait(tr, f, ids)), vec![me, y]);
             return Ok(self.expr(kind, Ty::Void, span));
         }
         // The place is written twice in the tree, so finding it must have no effect.
@@ -1911,11 +1921,8 @@ impl<'a> Infer<'a> {
             let f = self.p.traits[iterable].fns["iterate"];
             let me = self.ty(ty.clone());
             ty = self.shallow(&Ty::Proj(Rc::new(ty), "Iter".into()));
-            it = self.expr(
-                Kind::Call(Callee::Trait(iterable, f, vec![me]), vec![it]),
-                ty.clone(),
-                iter.span,
-            );
+            let call = self.reach(Callee::Trait(iterable, f, vec![me]));
+            it = self.expr(Kind::Call(call, vec![it]), ty.clone(), iter.span);
         } else if !one {
             let s = self.src(iter.span);
             let shown = self.show(&ty);
@@ -1940,7 +1947,7 @@ impl<'a> Infer<'a> {
             id,
             pat,
             iter: Box::new(it),
-            next: Callee::Trait(iterator, f, vec![me]),
+            next: self.reach(Callee::Trait(iterator, f, vec![me])),
             body: Box::new(body),
         };
         Ok(self.expr(kind, Ty::Void, span))
@@ -1983,7 +1990,8 @@ impl<'a> Infer<'a> {
                         );
                     }
                     let f = self.p.traits[tr].fns["from"];
-                    convert = Some(Callee::Trait(tr, f, vec![self.ty(to), self.ty(from)]));
+                    let ids = vec![self.ty(to), self.ty(from)];
+                    convert = Some(self.reach(Callee::Trait(tr, f, ids)));
                 }
             }
             _ if option && self.is_lang(&ret, "Checked") => {
@@ -2134,7 +2142,8 @@ impl<'a> Infer<'a> {
             Some(tr) => Callee::Trait(tr, t.f, ids),
             None => Callee::Fn(t.f, ids),
         };
-        Ok(self.expr(Kind::Call(callee, out), ret, span))
+        let call = self.reach(callee);
+        Ok(self.expr(Kind::Call(call, out), ret, span))
     }
 
     /// Whether an argument has, or converts to, the type that an earlier one fixed.
@@ -2760,7 +2769,7 @@ impl<'a> Infer<'a> {
                 if t != Ty::Str && !self.is_lang(&t, "String") {
                     self.fits(ty, &Ty::Str, e.span)?;
                 }
-                Ok(Pat::Text(s.as_str().into()))
+                Ok(Pat::Text(Rc::new(s.clone())))
             }
             ExprKind::Lit(Lit::Char(c)) => {
                 self.fits(ty, &Ty::Char, e.span)?;
@@ -2845,6 +2854,17 @@ impl<'a> Infer<'a> {
                 help,
             );
         }
+        for (o, ty, span) in &self.options {
+            let ty = self.closed(&self.types[*ty]);
+            if let Some((option, what)) = invalid_option(o, self.p, ty.peeled()) {
+                let msg = format!(
+                    "{option} applies only to {what}, and `{}` is a `{}`",
+                    self.src(*span),
+                    self.p.show(&ty)
+                );
+                return error(*span, msg, "");
+            }
+        }
         let types: Vec<Ty> = self.types.iter().map(|t| self.closed(t)).collect();
         let copy: Vec<bool> = types.iter().map(|t| self.p.is_copy(t, &self.env)).collect();
         for b in &self.bindings {
@@ -2858,6 +2878,7 @@ impl<'a> Infer<'a> {
             locals: self.locals,
             types,
             copy,
+            calls: self.calls,
             value,
         })
     }
@@ -2870,6 +2891,27 @@ fn is_simple(e: &Expr) -> bool {
         Kind::Field(e, _) | Kind::Deref(e) | Kind::Read(e) => is_simple(e),
         Kind::Index(a, i) => is_simple(a) && is_simple(i),
         _ => false,
+    }
+}
+
+/// An option that the value of a hole cannot take, and what takes it (5.11).
+fn invalid_option(o: &Options, p: &Program, ty: &Ty) -> Option<(String, &'static str)> {
+    let float = matches!(ty, Ty::F32 | Ty::F64);
+    let int = matches!(ty, Ty::Int(_));
+    let string = matches!(ty, Ty::Adt(id, _) if *id == p.lang("String"));
+    let numbers = "numbers";
+    if o.precision.is_some() && !(float || string || *ty == Ty::Str) {
+        return Some(("a precision".to_string(), "floats and text"));
+    }
+    if int || float && matches!(o.form, None | Some('e' | '?')) {
+        return None;
+    }
+    match o.form {
+        Some(c) if c != '?' && float => Some((format!("`{c}`"), "integers")),
+        Some(c) if c != '?' => Some((format!("`{c}`"), numbers)),
+        _ if o.plus => Some(("`+`".to_string(), numbers)),
+        _ if o.zero => Some(("`0`".to_string(), numbers)),
+        _ => None,
     }
 }
 
@@ -3012,6 +3054,22 @@ mod tests {
         assert_eq!(
             stop(&format!("{t} fn f<T>(x: &T) -> f64 {{ x.area() }}")).as_deref(),
             Some("error: no bound of `T` has a function `area`")
+        );
+    }
+
+    #[test]
+    fn an_option_fits_the_value_of_its_hole() {
+        main_stops(
+            "let x = 1.5; let b = true; print(f\"{x:+08.2} {1:x} {b:>6}\");",
+            None,
+        );
+        main_stops(
+            "let n = 1; print(f\"{n:.2}\");",
+            Some("error: a precision applies only to floats and text, and `{n:.2}` is a `i32`"),
+        );
+        main_stops(
+            "let c = 'a'; print(f\"{c:x}\");",
+            Some("error: `x` applies only to numbers, and `{c:x}` is a `char`"),
         );
     }
 
