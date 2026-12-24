@@ -73,6 +73,8 @@ struct Parser<'a> {
     src: &'a str,
     /// In a head (2.1): a `{` after a path starts the body, not a struct literal.
     no_struct: bool,
+    /// In the guard of an arm: a name before `=>` ends the guard, and is not a closure.
+    in_guard: bool,
 }
 
 fn binop_of(t: &Tok) -> Option<BinOp> {
@@ -234,6 +236,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             src,
             no_struct: false,
+            in_guard: false,
         }
     }
 
@@ -2910,7 +2913,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Ident(_) | Tok::Kw(Kw::SelfType) => {
                 let path = self.expr_path()?;
-                if self.at(P::FatArrow) && path.segments.len() == 1 {
+                if self.at(P::FatArrow) && path.segments.len() == 1 && !self.in_guard {
                     return Err(self
                         .err_here("closures are written `fn(params) body`")
                         .with_help(format!("`fn({}) ...`", path.segments[0].name.name)));
@@ -3292,7 +3295,10 @@ impl<'a> Parser<'a> {
             while !p.at(P::RBrace) {
                 let pat = p.pattern()?;
                 let guard = if p.eat_kw(Kw::If) {
-                    Some(p.expr_no_assign()?)
+                    let outer = std::mem::replace(&mut p.in_guard, true);
+                    let guard = p.expr_no_assign();
+                    p.in_guard = outer;
+                    Some(guard?)
                 } else {
                     None
                 };
@@ -3753,6 +3759,13 @@ mod tests {
         );
         // An assignment in the body of an `if` is not a literal.
         crate::parse("fn f() { if ready { x = 1; } }").unwrap();
+    }
+
+    #[test]
+    fn a_guard_may_end_with_a_name() {
+        let arms = "Some(b) if b >= v => 1, Some(b) if v => 2, _ => 3";
+        let source = format!("fn f(o: Option<i32>, v: i32) -> i32 {{ match o {{ {arms} }} }}");
+        crate::parse(&source).unwrap();
     }
 
     #[test]
