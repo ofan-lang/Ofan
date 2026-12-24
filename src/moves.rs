@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::body::{
-    Body, LocalKind, Operand, Place, Point, Proj, Rvalue, StmtKind, operands, project,
+    Body, LocalKind, Operand, Place, Point, Proj, Rvalue, Stmt, StmtKind, operands, project,
 };
 use crate::diag::{Diagnostic, Span, line_col};
 use crate::types::{Items, Ty};
@@ -45,8 +45,6 @@ struct Move {
     place: Place,
     span: Span,
     at: Point,
-    /// The function that takes the value, when a call moves it.
-    into: Option<String>,
 }
 
 /// How a statement uses a place.
@@ -75,26 +73,19 @@ impl Checker<'_> {
         let body = self.body;
         for (b, block) in body.blocks.iter().enumerate() {
             for (i, stmt) in block.stmts.iter().enumerate() {
-                let into = match &stmt.kind {
-                    StmtKind::Assign(_, Rvalue::Call { sig, .. }) if sig.owner.is_none() => {
-                        Some(sig.name.clone())
-                    }
-                    _ => None,
-                };
                 for op in operands(&stmt.kind) {
                     let Operand::Value(place) = op else { continue };
                     let ty = body.place_ty(self.items, place);
                     if self.items.is_copy(&ty) != Some(false) {
                         continue;
                     }
-                    if !self.may_move(place, &ty, stmt.span) {
+                    if !self.may_move(place, &ty, stmt) {
                         continue;
                     }
                     self.moves.push(Move {
                         place: place.clone(),
                         span: stmt.span,
                         at: (b, i),
-                        into: into.clone(),
                     });
                 }
             }
@@ -102,8 +93,8 @@ impl Checker<'_> {
     }
 
     /// Whether a path is owned, so that it can move (6.5). Reports it when it is not.
-    fn may_move(&mut self, place: &Place, ty: &Ty, span: Span) -> bool {
-        let body = self.body;
+    fn may_move(&mut self, place: &Place, ty: &Ty, stmt: &Stmt) -> bool {
+        let (body, span) = (self.body, stmt.span);
         let local = &body.locals[place.local];
         let mut at = local.ty.clone();
         let mut behind = None;
@@ -172,8 +163,33 @@ impl Checker<'_> {
                 .with_help(help)
             }
         };
-        self.diags.push(diag);
+        self.diags.push(match self.lend(stmt) {
+            Some(help) => diag.with_help(help),
+            None => diag,
+        });
         false
+    }
+
+    /// The calls that keep the value, when the one that takes it only reads it. Neither
+    /// is a copy: these functions accept a borrow of anything they accept.
+    fn lend(&self, stmt: &Stmt) -> Option<String> {
+        let call = stmt.lends.as_deref()?;
+        let name = &call.name;
+        let args: Vec<&str> = call.args.iter().map(|a| &self.text[a.lo..a.hi]).collect();
+        let borrowed: Vec<String> = args.iter().map(|a| format!("&{a}")).collect();
+        let borrow = format!("`{name}({})`", borrowed.join(", "));
+        match args.as_slice() {
+            [x] if fits_a_hole(x) => {
+                // A hole follows references by itself.
+                let x = x.trim_start_matches('*');
+                Some(format!("`{name}(f\"{{{x}}}\")` or {borrow}"))
+            }
+            _ => Some(borrow),
+        }
+    }
+
+    fn lend_at(&self, at: Point) -> Option<String> {
+        self.lend(&self.body.blocks[at.0].stmts[at.1])
     }
 
     /// Finds the moves that reach each block, then checks every use against them.
@@ -273,8 +289,12 @@ impl Checker<'_> {
                     let name = self.body.written(b);
                     let span = self.moves[second].span;
                     self.diags.push(
-                        Diagnostic::error(span, format!("`{name}` is moved twice here"))
-                            .with_help(format!("`{name}.clone()` for one of them")),
+                        Diagnostic::error(span, format!("`{name}` is moved twice here")).with_help(
+                            match self.lend_at(self.moves[second].at) {
+                                Some(help) => format!("{help} to borrow it"),
+                                None => format!("`{name}.clone()` for one of them"),
+                            },
+                        ),
                     );
                     return;
                 }
@@ -319,6 +339,13 @@ impl Checker<'_> {
         let moved = &self.moves[m];
         let name = self.body.written(&moved.place);
         let used = self.body.written(place);
+        let line = line_col(self.text, moved.span.lo).0;
+        let closure = self.closure_path(moved.at);
+        let lend = self.lend_at(moved.at).map(|help| match closure {
+            Some(_) => format!("{help} inside the closure, to borrow it"),
+            None if help.contains(", ") => format!("{help} on line {line} to keep both"),
+            None => format!("{help} on line {line} to keep it"),
+        });
         if !inside && name != used {
             let verb = match how {
                 Use::Borrow => "borrowed",
@@ -328,36 +355,39 @@ impl Checker<'_> {
                 span,
                 format!("`{used}` is partially moved (`{name}`); it cannot be {verb} as a whole"),
             )
-            .with_help(format!(
-                "`{name}.clone()` where it moved, or use the other fields one by one"
-            ));
+            .with_help(lend.unwrap_or_else(|| {
+                format!("`{name}.clone()` where it moved, or use the other fields one by one")
+            }));
         }
-        let line = line_col(self.text, moved.span.lo).0;
-        if let Some(path) = self.closure_path(moved.at) {
+        if let Some(path) = closure {
             if path.is_empty() || path == name {
                 return Diagnostic::error(
                     span,
                     format!("`{name}` was moved into the closure on line {line}"),
                 )
-                .with_help(format!(
-                    "`let own = {name}.clone();` before the closure, and `own` inside"
-                ));
+                .with_help(lend.unwrap_or_else(|| {
+                    format!("`let own = {name}.clone();` before the closure, and `own` inside")
+                }));
             }
             let field = path.rsplit('.').next().unwrap_or(path);
             return Diagnostic::error(
                 span,
                 format!("`{name}` was moved into the closure, which moves `{path}` (a move takes the whole variable)"),
             )
-            .with_help(format!("`let {field} = {path};` before the closure, and `{field}` inside"));
+            .with_help(lend.unwrap_or_else(|| {
+                format!("`let {field} = {path};` before the closure, and `{field}` inside")
+            }));
         }
         if moved.at == at {
             return Diagnostic::error(
                 span,
                 format!("`{name}` was moved in the previous iteration"),
             )
-            .with_help(format!(
-                "`{name}.clone()` to give each iteration its own copy"
-            ));
+            .with_help(
+                lend.unwrap_or_else(|| {
+                    format!("`{name}.clone()` to give each iteration its own copy")
+                }),
+            );
         }
         let message = if moved.span.lo > span.lo {
             format!("`{name}` was moved on line {line}, in the previous iteration")
@@ -365,17 +395,14 @@ impl Checker<'_> {
             format!("`{name}` was moved on line {line}")
         };
         let ty = self.body.place_ty(self.items, &moved.place);
-        let help = match (&moved.into, &ty) {
+        let help = match (lend, &ty) {
+            (Some(help), _) => help,
             (_, Ty::Ref { .. }) => match ty.written() {
                 Some(t) => format!(
                     "a `&mut` moves unless its type is expected: write it, as in `let r: {t} = {name};`"
                 ),
                 None => "a `&mut` moves unless its type is expected: write it at the `let`".into(),
             },
-            // The three functions take any value, and a borrow is one (5.11).
-            (Some(f), _) if matches!(f.as_str(), "print" | "print_inline" | "eprint") => {
-                format!("`{f}(&{name})` or `{f}(f\"{{{name}}}\")` on line {line} to keep it")
-            }
             // A binding of a `match` or an `if let` took the payload of a variant.
             _ if matches!(moved.place.proj.last(), Some(Proj::Field(f)) if f.contains('.')) => {
                 format!("`&{name}` in the `match` or `if let` on line {line} to borrow the parts")
@@ -387,6 +414,13 @@ impl Checker<'_> {
         };
         Diagnostic::error(span, message).with_help(help)
     }
+}
+
+/// Whether a place can stand in a hole as it is written (5.11): no text, no brace, no
+/// path with `::` and no operator that a hole leaves out.
+fn fits_a_hole(place: &str) -> bool {
+    let allowed = |c: char| c.is_alphanumeric() || "_.,()[]+-*/% ".contains(c);
+    place.chars().all(allowed) && !place.contains(" as ")
 }
 
 #[cfg(test)]
@@ -428,7 +462,7 @@ mod tests {
         assert_eq!(d[0].message, "`s` was moved on line 3");
         assert_eq!(
             d[0].help.as_deref(),
-            Some("`print(&s)` or `print(f\"{s}\")` on line 3 to keep it")
+            Some("`print(f\"{s}\")` or `print(&s)` on line 3 to keep it")
         );
     }
 
@@ -550,10 +584,10 @@ mod tests {
     fn a_moved_element_is_quoted_without_the_text_around_it() {
         let two = "fn two(a: String, b: String) {}\n";
         let cases = [
-            ("fn f(v: Vec<String>) { print(@); }", "v[0]"),
+            ("fn f(v: Vec<String>) { eat(@); }", "v[0]"),
             ("fn f(v: Vec<P>) { eat(@); }", "v[0].name"),
             (
-                "fn f(v: Vec<Vec<String>>, i: usize) { print(@); }",
+                "fn f(v: Vec<Vec<String>>, i: usize) { eat(@); }",
                 "v[i + 1][0]",
             ),
             ("fn f(v: Vec<String>) { two(v[0].clone(), @); }", "v[1]"),
@@ -591,8 +625,114 @@ mod tests {
         fine("fn f(v: Vec<String>) { match v[0] { s => print(&s) } }\n");
     }
 
+    /// The first error of a program, with its help.
+    fn first(src: &str) -> (String, String) {
+        let CheckOutcome::Rejected(mut d) = check(src) else {
+            panic!("no error in {src}")
+        };
+        let d = d.remove(0);
+        (d.message, d.help.unwrap_or_default())
+    }
+
     #[test]
-    fn an_assertion_takes_neither_side() {
-        fine("fn f(s: String) { assert_eq(s, \"ana\"); print(s); }\n");
+    fn a_printed_place_is_lent_and_never_cloned() {
+        // The program, the argument in it, and whether a hole can hold it.
+        let cases = [
+            ("fn f(v: Vec<String>) { print(@); }", "v[0]", true),
+            (
+                "fn f(v: Vec<P>, i: usize) { print(@); }",
+                "v[i + 1].name",
+                true,
+            ),
+            (
+                "fn f(v: Vec<String>) { print(@); }",
+                "v[N::A as usize]",
+                false,
+            ),
+            ("fn f(p: &P) { print_inline(@); }", "p.name", true),
+            ("fn f(p: &mut P) { eprint(@); }", "p.name", true),
+            ("impl P { fn show(self) { print(@); } }", "self.name", true),
+            ("fn f(s: String) { for i in 0..3 { print(@); } }", "s", true),
+            ("fn f(s: String) { print(@); eat(s); }", "s", true),
+            ("fn f(m: &mut String) { print(@); eat2(m); }", "m", true),
+            ("fn f(p: P) { print(@); whole(p); }", "p.name", true),
+            (
+                "fn f(s: String) { let g = fn() print(@); eat(s); }",
+                "s",
+                true,
+            ),
+            (
+                "fn f(p: P) { let g = fn() print(@); whole(p); }",
+                "p.name",
+                true,
+            ),
+            (
+                "fn f(b: &M) { match b { M::Text(t) => print(@), M::Quit => {} } }",
+                "t",
+                true,
+            ),
+        ];
+        for (body, arg, hole) in cases {
+            let write = |by: &str| {
+                with(&format!(
+                    "fn whole(p: P) {{}}\nfn eat2(m: &mut String) {{}}\n{}",
+                    body.replace('@', by)
+                ))
+            };
+            let (_, help) = first(&write(arg));
+            assert!(!help.contains("clone"), "{body}: {help}");
+            let fixes: Vec<&str> = help.split('`').skip(1).step_by(2).collect();
+            let name = fixes[0].split('(').next().expect("a call");
+            let borrow = format!("{name}(&{arg})");
+            if hole {
+                assert_eq!(fixes, [format!("{name}(f\"{{{arg}}}\")"), borrow], "{body}");
+            } else {
+                assert_eq!(fixes, [borrow], "{body}");
+            }
+            // Each form works when it is applied.
+            for fix in fixes {
+                fine(&write(&fix[name.len() + 1..fix.len() - 1]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_print_does_not_change_the_help_of_the_move_before_it() {
+        let (message, help) = first("fn f(v: Vec<String>) { let one = v[0]; print(one); }\n");
+        assert_eq!(message, "cannot move `v[0]` out of an index");
+        assert!(help.starts_with("`v[0].clone()`"), "{help}");
+    }
+
+    #[test]
+    fn a_printed_reference_is_followed_in_the_hole() {
+        let (_, help) = first("fn f(r: &String) { print(*r); }\n");
+        assert_eq!(help, "`print(f\"{r}\")` or `print(&*r)`");
+    }
+
+    #[test]
+    fn a_move_closure_that_prints_still_needs_its_own_copy() {
+        let (_, help) = first("fn f(s: String) { let g = move fn() print(s); print(s); }\n");
+        assert_eq!(
+            help,
+            "`let own = s.clone();` before the closure, and `own` inside"
+        );
+    }
+
+    #[test]
+    fn a_function_of_the_program_named_print_keeps_the_common_help() {
+        let (_, help) = first("fn print(s: String) {}\nfn f(s: String) { print(s); print(s); }\n");
+        assert_eq!(help, "`s.clone()` if you need two independent values");
+    }
+
+    #[test]
+    fn an_assertion_moves_what_it_takes_by_value() {
+        let (message, help) =
+            first("fn f(a: String, b: String) {\n    assert_eq(a, b);\n    print(a);\n}\n");
+        assert_eq!(message, "`a` was moved on line 2");
+        assert_eq!(help, "`assert_eq(&a, &b)` on line 2 to keep both");
+        fine("fn f(a: String, b: String) { assert_eq(&a, &b); assert_ne(a, b); }\n");
+        fine("fn f(s: String) { assert_eq(s.as_str(), \"ana\"); print(s); }\n");
+        fine("fn f(v: Vec<i32>, n: i32) { assert_eq(v.len(), 2); assert_eq(n, 5); print(n); }\n");
+        fine("fn f(o: Option<i32>) { assert_eq(o, Some(1)); assert_eq(o, None); }\n");
     }
 }
