@@ -12,7 +12,7 @@ enum Tree<T> {
     Node(Box<Tree<T>>, T, Box<Tree<T>>),
 }
 
-move enum Handle { Fd(i32), Null }
+move enum Stream { Open(i32), Closed }
 
 fn describe(e: Event) -> i32 {
     match e {

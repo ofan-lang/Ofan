@@ -9,10 +9,10 @@ impl Container on Bytes with Item = u8 {
     fn first(self) -> Self::Item { self.a }
 }
 
-struct Countdown { n: i32, limit: i32 }
+struct CountUp { n: i32, limit: i32 }
 trait Source with Item { fn next(mut self) -> Option<Self::Item>; }
 
-impl Source on Countdown with Item = i32 {
+impl Source on CountUp with Item = i32 {
     fn next(mut self) -> Option<Self::Item> {
         if self.n < self.limit { self.n += 1; Some(self.n) } else { None }
     }

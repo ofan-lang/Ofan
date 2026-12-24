@@ -408,7 +408,7 @@ const TOTAL: u8 = 200 + 100;
 
 ```ofan
 # error: `i32` and `i64` are different types
-#   help: widen the narrower operand: `(a as i64) + b`
+#   help: widen the narrower operand: `i64::from(a) + b`, or `(a as i64) + b`
 fn main() {
     let a: i32 = 1;
     let b: i64 = 2;
@@ -591,13 +591,13 @@ Operators borrow their operands and never consume them. A user type gets an oper
 | `<` `<=` `>` `>=` | `Compare<Rhs>` | `fn compare(self, other: &Rhs) -> Option<Ordering>` |
 | `+%` `-%` `*%`, `+\|` `-\|` `*\|` | `Wrapping`, `Saturating` | see Part 10 |
 | unary `-%`, `-\|` | `WrappingNeg`, `SaturatingNeg` | see Part 10 |
-| `a[i]` | `Index<I>`, `IndexMut<I>` | `fn index(self, i: I) -> &Self::Output` |
+| `a[i]` | `Index<I>`, `IndexMut<I>` | `fn index(self, i: I) -> &Self::Output`; in `IndexMut`, `mut self` and `&mut Self::Output` |
 | `+=` and the other compound forms | `AddAssign` and the like (optional) | `fn add_assign(mut self, rhs: &Rhs)` |
 
 - `a + b` calls `Add::add` and leaves `a` and `b` valid.
 - Applying an arithmetic operator to a reference (`&a + &b`) is an error that suggests `a + b`.
 - The right operand of type `&U`, where `U` has no size (`str`, `[T]`), is passed as that reference. The left operand is never a reference.
-- `a[i]` at an array or a slice is built in: the index may be of any integer type, and an index out of range fails. At any other type it calls `Index` or `IndexMut`. `a[i] = v` and `a[i] op= v` use `IndexMut`.
+- `a[i]` at an array or a slice is built in: the index may be of any integer type, and an index out of range fails. At any other type it calls `Index` or `IndexMut`. It is `IndexMut` when the element, or a place inside it, needs mutable access: `a[i] = v`, `a[i] op= v`, `a[i].f = v`, `&mut a[i]` or a `mut self` method on it. Otherwise it is `Index`.
 - When a literal operand could take the type of more than one impl (`v * 2.0` with `Mul<f32>` and `Mul<f64>`), the error lists the impls and asks for the type. With one impl the literal takes its type. With none it has its default type.
 - The integer types implement the arithmetic, bitwise and shift traits, `Wrapping`, `Saturating`, `WrappingNeg`, `BitNot`, `Equal`, `Compare` and `Ord`. `Neg` and `SaturatingNeg` are only on signed types. No integer type implements `Not`.
 - The float types implement `Add`, `Sub`, `Mul`, `Div`, `Neg`, `Equal` and `Compare`. `bool` implements `Not`.
@@ -769,7 +769,7 @@ fn main() {
 - `x.m(args)` calls the method `m` on `x`. The compiler removes every `&` and `&mut` from the type of `x`, then looks for `m` in that type and in what it dereferences to. The details are in Part 6.
 - Only functions with a receiver (`self`, `mut self`, `move self`) are found by `x.m(args)`. An associated function such as `Parse::parse`, `From::from` or `Default::default` is reached by path only.
 - `x.f(args)` is always a method call. A callable field is called as `(x.f)(args)`.
-- A method whose receiver is inferred is not a value. Naming it without a call (`items.iter().map(Item::label)`) is an error that suggests writing the receiver or passing a closure `fn(i) i.label()`.
+- A method whose receiver is inferred is not a value. Naming it without a call (`items.iter().map(Item::label)`) is an error that suggests a closure, `fn(i) i.label()`. See 6.3.
 - The receiver place is evaluated first and reserved while the arguments run (see 5.1). So `v.push(v.len())` is valid.
 
 ```ofan
@@ -1069,7 +1069,7 @@ for-expr = [ label ] , "for" , pattern , "in" , expression , block ;
 
 ```ofan
 # compiles
-struct Countdown { n: i32 }
+move struct Countdown { n: i32 }                        # an iterator is not Copy (see 6.1)
 
 impl Iterator on Countdown with Item = i32 {
     fn next(mut self) -> Option<Self::Item> {
@@ -1102,7 +1102,7 @@ fn main() {
 ```ofan
 # error: `Countdown` is both an `Iterator` and an `Iterable`, so `for` cannot choose
 #   help: call `c.iterate()` explicitly
-struct Countdown { n: i32 }
+move struct Countdown { n: i32 }
 
 impl Iterator on Countdown with Item = i32 {
     fn next(mut self) -> Option<Self::Item> { None }
@@ -1310,7 +1310,7 @@ A binding is a name for the part it matches and has the type of that part. There
 - The bindings inside are places in the referent. They are writable only when every reference on the way from the scrutinee to the binding is `&mut` and the scrutinee itself gives mutable access. One `&` on the way makes them read-only.
 - Assigning to a writable binding writes into the referent, and no `*` is written. A writable binding borrows the scrutinee mutably, and a read-only one borrows it shared, from the `match` to the binding's last use. Assigning to a read-only one is an error: "`qty` is part of a value behind `&`, so it cannot be changed".
 - A binding written `mut x` under a reference is an error: `x` is already a place in the referent. Its help is `let mut y = x;` in the arm, for a copy.
-- A use by value, of a binding under a reference, of a type that is not `Copy`, is an error: "`content` is part of a borrowed value and cannot be moved out of it". Its help is `&content` to pass a borrow, or `content.clone()`.
+- A use by value, of a binding under a reference, of a type that is not `Copy`, is an error: "`content` is part of a borrowed value and cannot be moved out of it". Its help is `content.clone()`, or `&content` where a borrow is enough.
 - A bare binding binds the value it meets, references included: `let r = &mut x;`, `for x in &mut v { *x += 1; }`.
 - Over an owned place (a variable, a field path or a dereference) in `match`, `if let` and `while let`, each binding is inferred from its use in the arm, as the captures of a closure are. A binding that is only read borrows its part. A binding used by value, or declared `mut`, takes the part: it moves it, or copies it when the type is `Copy`.
 - Changing a binding that is not declared `mut` is an error: "`count` is not `mut`". Its help is `match &mut self.state` to change the part in place, or `mut count` to change a copy.
@@ -1342,7 +1342,7 @@ fn main() {
 
 ```ofan
 # error: `content` is part of a borrowed value and cannot be moved out of it
-#   help: `keep(&content)` to pass a borrow, or `content.clone()` for an owned copy
+#   help: `keep(content.clone())` for an owned copy, or declare `keep(s: &str)` and pass `&content`
 enum Shape { Circle(f64), Text { content: String } }
 
 fn keep(s: String) {}

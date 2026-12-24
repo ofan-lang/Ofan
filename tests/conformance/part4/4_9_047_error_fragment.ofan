@@ -1,4 +1,4 @@
-# error: a function with no result omits `->`
+# error: a function with no result leaves out `-> void`
 #   help: `fn log(msg: &str) { ... }`
 fn log(msg: &str) -> void {
     print(msg);

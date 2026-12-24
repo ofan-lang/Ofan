@@ -1,6 +1,6 @@
 # compiles
 struct Point { x: f32, y: f32 }
-struct Marker {}
+struct Ping {}
 copy struct Rgb { r: u8, g: u8, b: u8 }
 move struct Job { id: u32, retries: u8 }
 struct Pair<T> { first: T, second: T }

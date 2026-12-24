@@ -1,3 +1,3 @@
-# error: `Pair` is marked `copy`, but its field `name` is not Copy when `T` is
-#   help: remove `copy`, or change the field
+# error: `Pair` is marked `copy`, but its field `name` is a `String`, which is never Copy
+#   help: remove `copy`, or change the type of `name`
 copy struct Pair<T> { value: T, name: String }

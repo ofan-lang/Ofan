@@ -16,13 +16,14 @@ These are runtime failures:
 - integer division or remainder by zero, and `MIN / -1` and `MIN % -1`;
 - a shift by a negative amount, or by the width of the type or more;
 - an index that is out of range, and a slice or `str` range that is out of range;
+- an index into an `Arena` with a handle that names nothing in it (see 6.10);
 - a call to `panic`;
 - a failed assertion, and `unreachable()` and `todo()` (see 7.6);
 - `unwrap` and `expect` on `None` or `Err`;
 - stack overflow, where the target can detect it;
 - allocation failure;
 - a write error of `print`, `print_inline` or `eprint` other than a closed pipe;
-- the failures that library functions state, such as `pow` on overflow (see 7.2) and `read_line` on a read error (see Part 10).
+- the failures that library functions state, such as `pow` on overflow (see 7.2), `Arena::insert` with no position left, `Arena::with_capacity` over the limit, and `read_line` on a read error (see Part 10).
 
 A closed pipe on standard output ends the program at once, with no message. Its exit status is the one of a program ended by a broken pipe (on Unix, the status of `SIGPIPE`).
 
@@ -207,7 +208,7 @@ drop-impl = "impl" , [ generics ] , "Drop" , "on" , type , "{" , "fn" , "drop" ,
 ### The `Drop` trait
 
 - `Drop` is in the prelude. Its method is `fn drop(mut self)`.
-- `impl Drop` is valid only on a struct or enum of the same package. It names the type with its own parameters and no bounds.
+- `impl Drop` is valid only on a struct or enum of the same package. It names the type with its own parameters, and with no bounds other than those the type declares (see 3.6).
 - A type with `Drop` is always `Move`. `copy` on it is a compile error.
 - `x.drop()` is a compile error. A value is dropped by scope, or early with the function `drop(x)`.
 - When a value is dropped, its `drop` runs first. Then its fields are dropped, in declaration order.
@@ -764,7 +765,7 @@ Level 2: the attribute `@track_caller` on a function or method makes every failu
 - On a trait's method declaration it marks the method of every impl. Calls through generic code and through `dyn` pass the caller's location.
 - On an impl method whose trait declaration is unmarked, it applies only to calls that name the impl's type directly.
 - Through a function pointer, the location is that of the call inside the target.
-- The library marks `panic`, the assertions, `unwrap`, `expect`, the `Index` and `IndexMut` methods, slicing and `str` ranges, `RefCell` access, `Vec::remove`, `insert` and `swap_remove`, `Duration` arithmetic, `step_by(0)` and `Scanner::next`.
+- The library marks `panic`, the assertions, `unwrap`, `expect`, the `Index` and `IndexMut` methods, slicing and `str` ranges, `RefCell` access, `Vec::remove`, `insert` and `swap_remove`, `Arena::insert` and `with_capacity`, `Duration` arithmetic, `step_by(0)` and `Scanner::next`.
 
 ```ofan
 # compiles
@@ -818,8 +819,8 @@ fn main() {
 
 ```ofan
 # compiles
-derive Equal, Debug on Point;
 move struct Point { x: i32, y: i32 }
+derive Equal, Debug on Point;
 
 fn main() {
     let a = Point { x = 1, y = 2 };
@@ -832,8 +833,8 @@ fn main() {
 ```ofan
 # error: `a` was moved on line 7
 #   help: `assert_eq(&a, &b)` on line 7 to keep both
-derive Equal, Debug on Point;
 move struct Point { x: i32, y: i32 }
+derive Equal, Debug on Point;
 
 fn main() {
     let a = Point { x = 1, y = 2 };

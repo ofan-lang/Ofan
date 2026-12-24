@@ -221,7 +221,7 @@ fn main() {
 
 ```ofan
 # error: a receiver is written `self`, not `&self`
-#   help: `fn get(self) -> i32`
+#   help: `self`
 struct Counter { n: i32 }
 
 impl Counter {
@@ -235,7 +235,7 @@ Level 2: a function that returns a borrow with two possible sources names the bo
 
 ```ofan
 # compiles
-fn first_word(s: &str) -> &str { s }         # level 1: one source, no tag
+fn same_text(s: &str) -> &str { s }          # level 1: one source, no tag
 
 fn longer<r1>(a: &r1 str, b: &r1 str) -> &r1 str {    # level 2: a declared tag
     if a.len() >= b.len() { a } else { b }
@@ -314,7 +314,7 @@ An exported item may not name an item that is less visible than itself. For this
 
 ```ofan
 # error: `Leak` is pub, but `Secret` (through `Hidden`) is visible only in this package
-#   help: mark Secret pub: `pub move struct Secret` (or `pub copy struct`)
+#   help: mark `Secret` pub: `pub move struct Secret` (or `pub copy struct Secret`)
 move struct Secret { id: i32 }
 alias Hidden = Secret;
 pub alias Leak = Hidden;
@@ -364,8 +364,8 @@ field       = [ visibility ] , name , ":" , type ;
 
 - A struct is written `struct Name<params> { field: Type, ... }`.
 - Fields are separated by commas. A trailing comma is optional.
-- An empty body is valid: `struct Marker {}`. It is the only form of a struct without fields.
-- There are no unit structs (`struct Marker;`) and no tuple structs.
+- An empty body is valid: `struct Ping {}`. It is the only form of a struct without fields.
+- There are no unit structs (`struct Ping;`) and no tuple structs.
 - Fields that share a type are not grouped. `x, y: f32` is not valid.
 - A field has no default value.
 - A duplicate field name is an error.
@@ -374,13 +374,13 @@ field       = [ visibility ] , name , ":" , type ;
 - A struct is Copy or Move. It is inferred from its fields. `copy struct` and `move struct` write the choice (see Part 6).
 - An exported struct writes `copy` or `move`. A missing mark is an error that says which one is inferred today.
 - A field with no mark is visible in the whole package. `pub` exports it. `priv` limits it to its module. A `pub` struct with an unmarked field is opaque outside its package.
-- A parameter of a struct carries a bound only to name its projections (see 3.6). Region parameters are declared in the same list and are described in Part 6.
+- A parameter of a struct carries a bound only in the cases of 3.6. Region parameters are declared in the same list and are described in Part 6.
 - Doc comments and attributes go before the struct and before a field (see Part 1 and Part 2).
 
 ```ofan
 # compiles
 struct Point { x: f32, y: f32 }
-struct Marker {}
+struct Ping {}
 copy struct Rgb { r: u8, g: u8, b: u8 }
 move struct Job { id: u32, retries: u8 }
 struct Pair<T> { first: T, second: T }
@@ -406,8 +406,8 @@ struct Point { x: f32, x: f32 }
 ```
 
 ```ofan
-# error: a struct without fields is written `struct Marker {}`
-struct Marker;
+# error: a struct without fields is written `struct Ping {}`
+struct Ping;
 ```
 
 Level 2: a struct that stores a reference declares the region in its parameter list and names it in the field.
@@ -507,7 +507,7 @@ enum Tree<T> {
     Node(Box<Tree<T>>, T, Box<Tree<T>>),
 }
 
-move enum Handle { Fd(i32), Null }
+move enum Stream { Open(i32), Closed }
 
 fn describe(e: Event) -> i32 {
     match e {
@@ -754,7 +754,7 @@ fn h<C, &C needs Iterable>(c: &C) { }
 
 ```ofan
 # compiles
-struct Peekable<I needs Iterator> {
+struct Lookahead<I needs Iterator> {
     iter: I,
     peeked: Option<Option<I::Item>>,
 }
@@ -875,12 +875,12 @@ In the next example the two untagged `&` of the header are one region of the imp
 
 ```ofan
 # compiles
-struct Cell { alive: bool }
-struct Grid { cells: Vec<Cell>, w: usize }
+struct Tile { alive: bool }
+struct Grid { tiles: Vec<Tile>, w: usize }
 trait Lookup with Item { fn first(self) -> Option<Self::Item>; }
 
-impl Lookup on &Grid with Item = &Cell {      # one region for both `&`
-    fn first(self) -> Option<Self::Item> { self.cells.get(0) }
+impl Lookup on &Grid with Item = &Tile {      # one region for both `&`
+    fn first(self) -> Option<Self::Item> { self.tiles.get(0) }
 }
 ```
 
@@ -964,10 +964,10 @@ impl Container on Bytes with Item = u8 {
     fn first(self) -> Self::Item { self.a }
 }
 
-struct Countdown { n: i32, limit: i32 }
+struct CountUp { n: i32, limit: i32 }
 trait Source with Item { fn next(mut self) -> Option<Self::Item>; }
 
-impl Source on Countdown with Item = i32 {
+impl Source on CountUp with Item = i32 {
     fn next(mut self) -> Option<Self::Item> {
         if self.n < self.limit { self.n += 1; Some(self.n) } else { None }
     }
