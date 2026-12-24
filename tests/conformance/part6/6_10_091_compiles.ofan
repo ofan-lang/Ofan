@@ -1,0 +1,15 @@
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Node { visits: i32, edges: Vec<Handle<Node>> }
+
+fn visit_copy(g: &mut Arena<Node>, n: Handle<Node>) {
+    for m in g[n].edges.clone() { g[m].visits += 1; }
+}
+
+fn visit_positions(g: &mut Arena<Node>, n: Handle<Node>) {
+    for i in 0..g[n].edges.len() {
+        let m = g[n].edges[i];
+        g[m].visits += 1;
+    }
+}
