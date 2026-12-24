@@ -279,6 +279,44 @@ fn a_program_ends_with_its_code() {
 }
 
 #[test]
+fn a_requirement_result_type_is_known_at_the_call() {
+    prints(
+        r#"
+fn apply<U, F needs FnOnce<fn(i32) -> U>>(f: F, x: i32) -> U { f(x) }
+fn text(n: i32) -> String { f"n{n}".to_string() }
+fn main() { let r = apply(text, 4); print(f"{r.len()}"); }  # `U` is `String` here, not at the end
+"#,
+        "2",
+    );
+}
+
+#[test]
+fn an_associated_result_type_is_deduced_from_a_requirement() {
+    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`, must type (no
+    // "type not known"). Running the whole thing needs more of the interpreter, so this
+    // only asserts `check` does not reject it.
+    let src = r#"
+move struct Mapper<I, F> { inner: I, f: F }
+impl<I needs Iterator, U, F needs FnMut<fn(I::Item) -> U>> Iterator on Mapper<I, F> with Item = U {
+    fn next(mut self) -> Option<U> {
+        match self.inner.next() { Some(x) => Some((self.f)(x)), None => None }
+    }
+}
+fn even(n: i32) -> bool { n % 2 == 0 }
+fn main() {
+    let v = Vec::from([1, 2, 3]);
+    let m = Mapper { inner = v.iter(), f = even };
+    let out: Vec<bool> = m.collect();
+    print(f"{out:?}");
+}
+"#;
+    assert!(
+        !matches!(execute(src).0, Ended::Rejected(_)),
+        "the associated result type should be deduced, not rejected"
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

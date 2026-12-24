@@ -2278,6 +2278,21 @@ impl<'a> Infer<'a> {
         for n in &sig.needs {
             self.needs.push((n.subst(&t.args), span));
         }
+        // A type parameter in the signature of an `Fn`, `FnMut` or `FnOnce` requirement is
+        // fixed by the argument that fills it, so the result is known at the call and not
+        // only at the end of the caller's body (parameters fixed, Part 3).
+        for n in &sig.needs {
+            if matches!(
+                self.p.traits[n.trait_].name.as_str(),
+                "Fn" | "FnMut" | "FnOnce"
+            ) && let Some(want) = n.args.first()
+            {
+                let subject = self.deep(&n.ty.subst(&t.args));
+                if let Ty::Fn(..) = subject.peeled() {
+                    self.unify(&subject.peeled().clone(), &want.subst(&t.args));
+                }
+            }
+        }
         let ret = self.settled(sig.ret.subst(&t.args));
         let mut ids = Vec::new();
         for a in &t.args {
