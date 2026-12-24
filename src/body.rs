@@ -130,6 +130,35 @@ pub enum StmtKind {
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
+    /// The call that takes the value, when it would do the same with a borrow of it.
+    pub lends: Option<Rc<Lends>>,
+}
+
+/// A call of a function that takes any value and only reads it, so that its help is to
+/// lend the argument: `print` and the two others like it (5.11), `assert_eq` and
+/// `assert_ne` (7.6).
+#[derive(Debug, PartialEq)]
+pub struct Lends {
+    pub name: String,
+    pub args: Vec<Span>,
+}
+
+impl Lends {
+    /// The functions of the library that this holds for. One of the program with the same
+    /// name counts only if it takes any value too.
+    fn new(sig: &Sig, args: &[Expr]) -> Option<Rc<Lends>> {
+        let known = matches!(
+            sig.name.as_str(),
+            "print" | "print_inline" | "eprint" | "assert_eq" | "assert_ne"
+        );
+        let any = sig.params.iter().all(|t| matches!(t, Ty::Param { .. }));
+        (known && any && sig.owner.is_none()).then(|| {
+            Rc::new(Lends {
+                name: sig.name.clone(),
+                args: args.iter().map(|a| a.span).collect(),
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -511,7 +540,11 @@ impl Lower<'_> {
     }
 
     fn emit(&mut self, kind: StmtKind, span: Span) {
-        self.blocks[self.current].stmts.push(Stmt { kind, span });
+        self.blocks[self.current].stmts.push(Stmt {
+            kind,
+            span,
+            lends: None,
+        });
     }
 
     fn new_block(&mut self) -> BlockId {
@@ -1546,17 +1579,6 @@ impl Lower<'_> {
         {
             return self.unknown_call(args, vec![Operand::Peek(p.local)], span);
         }
-        // The two assertions compare as `==` does: they take neither side (7.6).
-        if matches!(last_name(path), "assert_eq" | "assert_ne")
-            && !self.items.fns.contains_key(last_name(path))
-        {
-            for a in args {
-                if let (Some(p), _) = self.place(a) {
-                    self.emit(StmtKind::Read(p), a.span);
-                }
-            }
-            return (Operand::Const, Ty::Scalar);
-        }
         if let Some((owner, variant)) = self.variant(path)
             && let Some(ty) = self.instance(&owner, expect)
         {
@@ -1617,9 +1639,23 @@ impl Lower<'_> {
             .collect();
         let none = HashMap::new();
         let mut ops = receiver;
+        let lends = Lends::new(&sig, args);
         for (a, t) in args.iter().zip(&sig.params) {
             let wanted = t.subst(&map, &none);
-            ops.push(self.argument(a, &wanted));
+            let op = self.argument(a, &wanted);
+            // An element that moves has a statement of its own, with the span of the argument.
+            if let Some(Stmt {
+                kind: StmtKind::Assign(to, Rvalue::Use(Operand::Value(from))),
+                span: written,
+                lends: moved,
+            }) = self.blocks[self.current].stmts.last_mut()
+                && from.is_element()
+                && *written == a.span
+                && op == Operand::Value(to.clone())
+            {
+                moved.clone_from(&lends);
+            }
+            ops.push(op);
         }
         let ret = sig.ret.subst(&map, &none);
         if let Some(e) = expect
@@ -1634,6 +1670,9 @@ impl Lower<'_> {
             args: ops,
         };
         let result = self.result(rv, ret, span);
+        if let Some(call) = self.blocks[self.current].stmts.last_mut() {
+            call.lends = lends;
+        }
         if never {
             self.unreachable();
         }
@@ -1802,7 +1841,7 @@ impl Lower<'_> {
             .blocks
             .iter()
             .flat_map(|b| &b.stmts)
-            .flat_map(|s| self.outside_uses(&s.kind))
+            .flat_map(|s| self.outside_uses(s))
             .filter(|(p, _)| p.local < first_own)
             .collect();
         (
@@ -1820,28 +1859,33 @@ impl Lower<'_> {
             // A place that is not owned cannot move, whatever the closure asks: the model
             // leaves that to a later stage.
             let owned = !place.proj.contains(&Proj::Deref);
-            let (rv, ty, name) = match how {
+            let (rv, ty, name, lends) = match how {
                 Capture::Unclear => {
                     ops.push(Operand::Peek(place.local));
                     continue;
                 }
-                Capture::Move(_)
+                Capture::Move(..)
                     if !owned || self.locals[place.local].kind == LocalKind::Binding =>
                 {
                     ops.push(Operand::Peek(place.local));
                     continue;
                 }
-                Capture::Move(path) => (Rvalue::Use(Operand::Value(place)), ty, Some(path)),
-                Capture::Copy => (Rvalue::Use(Operand::Copy(place)), ty, None),
+                Capture::Move(path, lends) => {
+                    (Rvalue::Use(Operand::Value(place)), ty, Some(path), lends)
+                }
+                Capture::Copy => (Rvalue::Use(Operand::Copy(place)), ty, None, None),
                 Capture::Borrow(access) => {
                     let mutable = access != Access::Shared;
                     let ty = Ty::reference(Region::Erased, mutable, ty);
-                    (Rvalue::Borrow(access, place), ty, None)
+                    (Rvalue::Borrow(access, place), ty, None, None)
                 }
             };
             let id = self.local(name.as_deref(), ty, span, LocalKind::Capture);
             self.scope_locals().push(id);
             self.emit(StmtKind::Assign(Place::local(id), rv), span);
+            if let Some(capture) = self.blocks[self.current].stmts.last_mut() {
+                capture.lends = lends;
+            }
             ops.push(Operand::Value(Place::local(id)));
         }
         let types = ops.iter().map(|op| match op {
@@ -1855,7 +1899,8 @@ impl Lower<'_> {
     }
 
     /// How a statement of a closure uses each place, as a capture of it.
-    fn outside_uses(&self, kind: &StmtKind) -> Vec<(Place, Capture)> {
+    fn outside_uses(&self, stmt: &Stmt) -> Vec<(Place, Capture)> {
+        let kind = &stmt.kind;
         let read = || Capture::Borrow(Access::Shared);
         let mut out = Vec::new();
         for op in operands(kind) {
@@ -1863,7 +1908,7 @@ impl Lower<'_> {
                 Operand::Value(p) => {
                     let how = match self.items.is_copy(&self.deep(&self.place_ty(p))) {
                         Some(true) => read(),
-                        Some(false) => Capture::Move(self.path_text(p)),
+                        Some(false) => Capture::Move(self.path_text(p), stmt.lends.clone()),
                         None => Capture::Unclear,
                     };
                     out.push((p.clone(), how));
@@ -2084,8 +2129,9 @@ impl Lower<'_> {
 enum Capture {
     Borrow(Access),
     Copy,
-    /// The whole variable moves, because the body moves this path of it.
-    Move(String),
+    /// The whole variable moves, because the body moves this path of it. The call is the
+    /// one that takes the path, when it could borrow it.
+    Move(String, Option<Rc<Lends>>),
     Unclear,
 }
 
@@ -2094,7 +2140,7 @@ enum Capture {
 fn captures(uses: Vec<(Place, Capture)>, movability: Movability) -> Vec<(Place, Capture)> {
     let mut out: Vec<(Place, Capture)> = Vec::new();
     for (mut place, how) in uses {
-        let whole = matches!(how, Capture::Move(_) | Capture::Unclear);
+        let whole = matches!(how, Capture::Move(..) | Capture::Unclear);
         let end = place
             .proj
             .iter()
@@ -2109,8 +2155,9 @@ fn captures(uses: Vec<(Place, Capture)>, movability: Movability) -> Vec<(Place, 
             });
         let how = match (movability, how) {
             (_, Capture::Unclear) => Capture::Unclear,
-            (Movability::Move, Capture::Move(path)) => Capture::Move(path),
-            (Movability::Move, _) => Capture::Move(String::new()),
+            // A `move fn` moves its variables whatever the body does with them.
+            (Movability::Move, Capture::Move(path, _)) => Capture::Move(path, None),
+            (Movability::Move, _) => Capture::Move(String::new(), None),
             (Movability::Copy, _) => Capture::Copy,
             (Movability::Inferred, how) => how,
         };
@@ -2138,7 +2185,7 @@ fn rank(c: &Capture) -> u8 {
         Capture::Borrow(Access::Shared) | Capture::Copy => 0,
         Capture::Borrow(Access::Receiver(..)) => 1,
         Capture::Borrow(Access::Mut) => 2,
-        Capture::Move(_) => 3,
+        Capture::Move(..) => 3,
         Capture::Unclear => 4,
     }
 }
