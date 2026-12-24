@@ -2203,8 +2203,9 @@ impl<'a> Infer<'a> {
         }
         let family =
             |tr: TraitId| matches!(self.p.traits[tr].name.as_str(), "Fn" | "FnMut" | "FnOnce");
+        let base = ty.peeled();
         self.env.iter().find_map(|need| match need.args.first() {
-            Some(Ty::Fn(params, ret)) if need.ty == *ty && family(need.trait_) => {
+            Some(Ty::Fn(params, ret)) if need.ty == *base && family(need.trait_) => {
                 Some((params.to_vec(), (**ret).clone()))
             }
             _ => None,
@@ -2288,8 +2289,11 @@ impl<'a> Infer<'a> {
             ) && let Some(want) = n.args.first()
             {
                 let subject = self.deep(&n.ty.subst(&t.args));
-                if let Ty::Fn(..) = subject.peeled() {
-                    self.unify(&subject.peeled().clone(), &want.subst(&t.args));
+                // The subject is a function pointer, or a parameter whose own requirement
+                // gives the signature (`fn_signature` reads both).
+                if let Some((params, ret)) = self.fn_signature(&subject) {
+                    let actual = Ty::Fn(params.into(), Rc::new(ret));
+                    self.unify(&actual, &want.subst(&t.args));
                 }
             }
         }

@@ -1412,6 +1412,7 @@ impl Program {
             {
                 continue;
             }
+            self.fill_from_fn_needs(&i.needs, &mut binds);
             let binds: Vec<Ty> = binds.into_iter().map(|b| b.unwrap_or(Ty::Infer)).collect();
             if self.holds(&i.needs, &binds, env) {
                 return Some(Found::Impl(id, binds));
@@ -1472,7 +1473,59 @@ impl Program {
                         .zip(b.iter())
                         .all(|(a, b)| self.matches(a, b, binds))
             }
+            (Ty::Fn(a, ar), Ty::Fn(b, br)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b.iter())
+                        .all(|(a, b)| self.matches(a, b, binds))
+                    && self.matches(ar, br, binds)
+            }
             (a, b) => a == b,
+        }
+    }
+
+    /// A parameter that appears only in the signature of an `Fn`, `FnMut` or `FnOnce`
+    /// requirement is fixed by the subject whose type the match already found.
+    fn fill_from_fn_needs(&self, needs: &[Need], binds: &mut [Option<Ty>]) {
+        for n in needs {
+            if matches!(
+                self.traits[n.trait_].name.as_str(),
+                "Fn" | "FnMut" | "FnOnce"
+            ) && let Ty::Param(fi, _) = &n.ty
+                && let Some(Some(subject)) = binds.get(*fi as usize).cloned()
+                && let Some(want) = n.args.first()
+            {
+                self.fill(want, subject.peeled(), binds);
+            }
+        }
+    }
+
+    /// Fills still-unknown binds from a type the match already fixed, lining up the parts it
+    /// can and ignoring the rest. It never fails: it only adds bindings.
+    fn fill(&self, pattern: &Ty, concrete: &Ty, binds: &mut [Option<Ty>]) {
+        match (pattern, concrete) {
+            (Ty::Param(i, _), c) => {
+                if let Some(slot @ None) = binds.get_mut(*i as usize) {
+                    *slot = Some(c.clone());
+                }
+            }
+            (Ty::Ref(_, a), Ty::Ref(_, b)) | (Ty::Slice(a), Ty::Slice(b)) => self.fill(a, b, binds),
+            (Ty::Array(a, m), Ty::Array(b, n)) => {
+                self.fill(a, b, binds);
+                self.fill(m, n, binds);
+            }
+            (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::Adt(_, a), Ty::Adt(_, b)) if a.len() == b.len() => {
+                for (a, b) in a.iter().zip(b.iter()) {
+                    self.fill(a, b, binds);
+                }
+            }
+            (Ty::Fn(pa, pr), Ty::Fn(ca, cr)) if pa.len() == ca.len() => {
+                for (a, b) in pa.iter().zip(ca.iter()) {
+                    self.fill(a, b, binds);
+                }
+                self.fill(pr, cr, binds);
+            }
+            _ => {}
         }
     }
 
@@ -1585,6 +1638,7 @@ impl Program {
                 if !self.matches(&i.ty, of, &mut binds) {
                     return None;
                 }
+                self.fill_from_fn_needs(&i.needs, &mut binds);
                 let binds: Vec<Ty> = binds.into_iter().map(|b| b.unwrap_or(Ty::Infer)).collect();
                 self.holds(&i.needs, &binds, env)
                     .then(|| self.normal(&t.subst(&binds), env))

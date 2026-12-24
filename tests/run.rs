@@ -291,29 +291,39 @@ fn main() { let r = apply(text, 4); print(f"{r.len()}"); }  # `U` is `String` he
 }
 
 #[test]
-fn an_associated_result_type_is_deduced_from_a_requirement() {
-    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`, must type (no
-    // "type not known"). Running the whole thing needs more of the interpreter, so this
-    // only asserts `check` does not reject it.
-    let src = r#"
-move struct Mapper<I, F> { inner: I, f: F }
-impl<I needs Iterator, U, F needs FnMut<fn(I::Item) -> U>> Iterator on Mapper<I, F> with Item = U {
-    fn next(mut self) -> Option<U> {
-        match self.inner.next() { Some(x) => Some((self.f)(x)), None => None }
-    }
-}
-fn even(n: i32) -> bool { n % 2 == 0 }
-fn main() {
-    let v = Vec::from([1, 2, 3]);
-    let m = Mapper { inner = v.iter(), f = even };
-    let out: Vec<bool> = m.collect();
-    print(f"{out:?}");
-}
-"#;
-    assert!(
-        !matches!(execute(src).0, Ended::Rejected(_)),
-        "the associated result type should be deduced, not rejected"
+fn a_requirement_result_type_through_a_parameter() {
+    // `U` comes from `G`'s own `Fn` requirement, through the parameter `g`.
+    prints(
+        r#"
+fn a<U, F needs Fn<fn(i32) -> U>>(f: F, x: i32) -> U { f(x) }
+fn outer<G needs Fn<fn(i32) -> String>>(g: G) -> usize { let r = a(&g, 4); r.len() }
+fn s(x: i32) -> String { x.to_string() }
+fn main() { print(outer(s)); }
+"#,
+        "1",
     );
+}
+
+#[test]
+fn an_associated_result_type_from_a_requirement_is_deduced() {
+    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`, now types (`check`
+    // accepts it). The interpreter does not run a user `Iterator` impl with a function
+    // field yet, so running stops with the exact reason (never a type error).
+    let src = r#"
+move struct M<I, F> { it: I, f: F }
+impl<I needs Iterator, U, F needs FnMut<fn(I::Item) -> U>> Iterator on M<I, F> with Item = U {
+    fn next(mut self) -> Option<U> { match self.it.next() { Some(x) => Some((self.f)(x)), None => None } }
+}
+fn e(x: i32) -> i32 { x * 2 }
+fn main() { let m = M { it = 0..3, f = e }; for x in m { print(x); } }
+"#;
+    match execute(src).0 {
+        Ended::Unsupported(_, what) => assert!(
+            what.contains("Iterator") && what.contains('M'),
+            "unexpected reason: {what}"
+        ),
+        other => panic!("expected code 3 with a reason, got {other:?}"),
+    }
 }
 
 #[test]
