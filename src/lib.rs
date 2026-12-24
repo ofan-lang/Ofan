@@ -14,6 +14,7 @@ pub mod ast;
 pub mod body;
 pub mod diag;
 pub mod lexer;
+pub mod moves;
 pub mod parser;
 pub mod resolve;
 pub mod sources;
@@ -72,6 +73,12 @@ pub fn check(source: &str) -> CheckOutcome {
             }
             let mut errors = typeck::check_types(&parsed.file);
             errors.extend(sources::check_sources(&parsed.file));
+            if errors.is_empty() {
+                let items = types::Items::collect(&parsed.file);
+                for body in body::lower_file(&parsed.file, &items) {
+                    errors.extend(moves::check_moves(&body, &items, &parsed.text));
+                }
+            }
             if errors.is_empty() {
                 CheckOutcome::Unsupported("ownership and regions are not checked yet")
             } else {
