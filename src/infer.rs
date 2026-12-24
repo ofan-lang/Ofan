@@ -3030,6 +3030,19 @@ mod tests {
     }
 
     #[test]
+    fn a_match_on_a_recursive_type_ends() {
+        let node = "struct Node { next: Option<Box<Node>> }
+            fn f(n: &Node) -> i32 { match n { Node { next = Some(m) } => f(&m), _ => 0 } }";
+        assert_eq!(stop(node), None);
+        let node = "struct Node { next: Option<Box<Node>> }
+            fn f(n: &Option<Box<Node>>) -> i32 { match n { Some(m) => 1 } }";
+        assert_eq!(
+            stop(node).as_deref(),
+            Some("error: this `match` does not cover `None`")
+        );
+    }
+
+    #[test]
     fn an_in_place_operator_uses_its_trait_or_the_plain_one() {
         main_stops(
             "let mut s = String::new(); s += \"a\"; s += 'b'; s += f\"{1}\";",

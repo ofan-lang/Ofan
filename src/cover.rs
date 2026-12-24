@@ -95,6 +95,8 @@ fn missing(p: &Program, rows: &[Vec<&Pat>], tys: &[Ty], steps: &mut usize) -> Op
     };
     match ty {
         Ty::Never => None,
+        // Nothing looks inside this value, and its type may hold itself.
+        _ if all_any => default(steps),
         Ty::Adt(id, args) => {
             let adt = &p.adts[*id];
             for (i, v) in adt.variants.iter().enumerate() {
@@ -103,21 +105,15 @@ fn missing(p: &Program, rows: &[Vec<&Pat>], tys: &[Ty], steps: &mut usize) -> Op
                     continue;
                 }
                 let variant = adt.is_enum.then_some(i as u32);
-                // Without a pattern that looks inside, one variant stands for all.
-                if all_any && i > 0 {
-                    break;
-                }
                 let Some((own, mut others)) = parts(variant, &fields, steps) else {
                     continue;
                 };
                 let name = match adt.is_enum {
-                    _ if all_any => "_".to_string(),
                     true if matches!(adt.name.as_str(), "Option" | "Checked") => v.name.clone(),
                     true => format!("{}::{}", adt.name, v.name),
                     false => adt.name.clone(),
                 };
                 let shown = match v.form {
-                    _ if all_any => name,
                     Form::Unit => name,
                     Form::Tuple => format!("{name}({})", own.join(", ")),
                     Form::Named if own.iter().all(|w| w == "_") => format!("{name} {{ .. }}"),
@@ -137,7 +133,6 @@ fn missing(p: &Program, rows: &[Vec<&Pat>], tys: &[Ty], steps: &mut usize) -> Op
             others.insert(0, format!("({})", own.join(", ")));
             Some(others)
         }
-        _ if all_any => default(steps),
         Ty::Bool | Ty::Int(_) | Ty::Char | Ty::Void => {
             for (lo, hi, shown) in intervals(ty, &table) {
                 let rows: Vec<Vec<&Pat>> = table
