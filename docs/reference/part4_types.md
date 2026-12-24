@@ -1121,8 +1121,8 @@ fn main() {
 ```
 
 ```ofan
-# error: `a` is used after it was moved
-#   help: `a.clone()` for two independent values
+# error: `a` was moved on line 3
+#   help: `a.clone()` if you need two independent values
 fn main() {
     let a = String::from("ana");
     let b = a;
