@@ -11,6 +11,7 @@
 //! yet and inference is only partial.
 
 pub mod ast;
+pub mod body;
 pub mod diag;
 pub mod lexer;
 pub mod parser;
