@@ -18,6 +18,8 @@ use crate::types::{Items, Lookup, Region, Scope, SelfMode, Sig, Ty, type_key};
 
 pub type LocalId = usize;
 pub type BlockId = usize;
+/// A block and a statement in it.
+pub type Point = (BlockId, usize);
 
 /// The local that holds the result of the body.
 pub const RESULT: LocalId = 0;
@@ -136,6 +138,9 @@ pub enum LocalKind {
     Let,
     /// The hidden borrow behind the binding of a pattern.
     Binding,
+    /// A place held for reading while the arguments of a method call or the right side of
+    /// an assignment run (6.2). It has the name of the method, if there is one.
+    Held,
     Temp,
 }
 
@@ -150,6 +155,8 @@ pub struct Local {
 #[derive(Debug, Clone)]
 pub struct Body {
     pub name: String,
+    /// From the name to the end of the result type.
+    pub signature: Span,
     /// The type key and receiver, for a method.
     pub owner: Option<(String, SelfMode)>,
     pub locals: Vec<Local>,
@@ -354,7 +361,7 @@ fn lower_fn(f: &FnDecl, sig: Sig, scope: Scope, items: &Items) -> Option<Body> {
         body.span,
     );
     lw.end_scopes(0, end_of(body.span));
-    Some(lw.finish(sig, params))
+    Some(lw.finish(sig, params, f.name.span.to(ret_span)))
 }
 
 /// The point just before a block closes.
@@ -447,7 +454,7 @@ impl Lower<'_> {
                     p
                 });
                 if !occurs {
-                    self.vars[*v] = Some(t.clone());
+                    self.vars[*v] = Some(t.erased());
                 }
             }
             (Ty::Ref { to: a, .. }, Ty::Ref { to: b, .. })
@@ -482,7 +489,7 @@ impl Lower<'_> {
 
     /// A temporary, which ends with the statement around it.
     fn temp(&mut self, ty: Ty, span: Span) -> LocalId {
-        let id = self.local(None, ty, span, LocalKind::Temp);
+        let id = self.local(None, ty.erased(), span, LocalKind::Temp);
         self.scope_locals().push(id);
         id
     }
@@ -539,7 +546,7 @@ impl Lower<'_> {
     }
 
     /// Resolves the types and settles the flexible bindings.
-    fn finish(mut self, sig: Sig, params: usize) -> Body {
+    fn finish(mut self, sig: Sig, params: usize, signature: Span) -> Body {
         for i in 0..self.locals.len() {
             let ty = self.deep(&self.locals[i].ty).map(&mut |t| match t {
                 Ty::Var(_) => Ty::Unknown,
@@ -562,6 +569,7 @@ impl Lower<'_> {
         }
         let mut body = Body {
             name: sig.name,
+            signature,
             owner: sig.owner.zip(sig.receiver.map(|(mode, _)| mode)),
             locals: self.locals,
             params,
@@ -604,7 +612,7 @@ impl Lower<'_> {
         if op == Operand::Const {
             return (op, ty);
         }
-        let id = self.local(None, ty.clone(), span, LocalKind::Temp);
+        let id = self.local(None, ty.erased(), span, LocalKind::Temp);
         let outer = self.ended.len() - 2;
         self.ended[outer].push(id);
         self.emit(StmtKind::Assign(Place::local(id), Rvalue::Use(op)), span);
@@ -635,6 +643,7 @@ impl Lower<'_> {
             }
             crate::ast::StmtKind::Let { pat, ty, init } => {
                 let written = ty.as_ref().map(|t| self.items.ty(t, &self.scope));
+                let is_written = written.is_some();
                 let ty = written.clone().unwrap_or_else(|| self.var());
                 // The bindings belong to the scope around the `let`, and its temporaries
                 // end with it.
@@ -667,7 +676,11 @@ impl Lower<'_> {
                     value = Some((op, known, init.span));
                 }
                 if let PatKind::Name { name, .. } = &pat.kind {
-                    let ty = value.as_ref().map_or(ty, |(_, t, _)| t.clone());
+                    // Only a written type fixes a region.
+                    let ty = match (&value, is_written) {
+                        (Some((_, t, _)), false) => t.erased(),
+                        _ => ty,
+                    };
                     let id = self.local(Some(&name.name), ty, name.span, LocalKind::Let);
                     self.ended[outer].push(id);
                     if let Some((op, _, span)) = value {
@@ -694,7 +707,7 @@ impl Lower<'_> {
         let inner = std::mem::take(self.scope_locals());
         let (bound, temps) = inner
             .into_iter()
-            .partition(|&id| self.locals[id].name.is_some());
+            .partition(|&id| matches!(self.locals[id].kind, LocalKind::Let | LocalKind::Binding));
         *self.scope_locals() = temps;
         self.ended[outer].extend::<Vec<LocalId>>(bound);
     }
@@ -794,7 +807,7 @@ impl Lower<'_> {
             Bind::Through { mutable: true } => Some(Access::Mut),
         };
         let Some(access) = access else {
-            let id = self.local(Some(&name.name), ty, name.span, LocalKind::Let);
+            let id = self.local(Some(&name.name), ty.erased(), name.span, LocalKind::Let);
             self.scope_locals().push(id);
             self.emit(
                 StmtKind::Assign(Place::local(id), Rvalue::Use(Operand::Value(place))),
@@ -803,7 +816,7 @@ impl Lower<'_> {
             self.bind(&name.name, Place::local(id));
             return;
         };
-        let ty = Ty::reference(Region::Erased, access == Access::Mut, ty);
+        let ty = Ty::reference(Region::Erased, access == Access::Mut, ty.erased());
         let holder = self.local(Some(&name.name), ty, name.span, LocalKind::Binding);
         self.scope_locals().push(holder);
         if bind == Bind::Flexible {
@@ -1334,7 +1347,7 @@ impl Lower<'_> {
                 proj: p.proj[..at].to_vec(),
             })
         });
-        let held = held.map(|p| self.reserve(p, lhs.span));
+        let held = held.map(|p| self.reserve(p, None, lhs.span));
         let value = match op {
             None => {
                 let ty = self.shallow(&ty);
@@ -1359,9 +1372,10 @@ impl Lower<'_> {
     }
 
     /// Holds a place for reading until the returned local is last used.
-    fn reserve(&mut self, place: Place, span: Span) -> LocalId {
-        let ty = Ty::reference(Region::Erased, false, self.place_ty(&place));
-        let id = self.temp(ty, span);
+    fn reserve(&mut self, place: Place, method: Option<&str>, span: Span) -> LocalId {
+        let ty = Ty::reference(Region::Erased, false, self.place_ty(&place).erased());
+        let id = self.local(method, ty, span, LocalKind::Held);
+        self.scope_locals().push(id);
         self.emit(
             StmtKind::Assign(Place::local(id), Rvalue::Borrow(Access::Shared, place)),
             span,
@@ -1693,7 +1707,7 @@ impl Lower<'_> {
             }
             SelfMode::Write | SelfMode::Inferred => {
                 // The place is reserved while the arguments run, and borrowed after them.
-                let held = self.reserve(place.clone(), receiver.span);
+                let held = self.reserve(place.clone(), Some(&sig.name), receiver.span);
                 let access = match (mode, &sig.owner) {
                     (SelfMode::Inferred, Some(owner)) => {
                         Access::Receiver(owner.clone(), sig.name.clone())

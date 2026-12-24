@@ -9,12 +9,20 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::body::{Body, LocalKind, Operand, Place, Proj, Rvalue, StmtKind, operands, project};
+use crate::body::{
+    Body, LocalKind, Operand, Place, Point, Proj, Rvalue, StmtKind, operands, project,
+};
 use crate::diag::{Diagnostic, Span, line_col};
 use crate::types::{Items, Ty};
 
+/// The errors of a body, and the points where a local ends after some path moved it.
+pub struct Moves {
+    pub diags: Vec<Diagnostic>,
+    pub ended_moved: HashSet<Point>,
+}
+
 /// Checks the moves of one body.
-pub fn check_moves(body: &Body, items: &Items, text: &str) -> Vec<Diagnostic> {
+pub fn check_moves(body: &Body, items: &Items, text: &str) -> Moves {
     let mut c = Checker {
         body,
         items,
@@ -22,10 +30,14 @@ pub fn check_moves(body: &Body, items: &Items, text: &str) -> Vec<Diagnostic> {
         moves: Vec::new(),
         diags: Vec::new(),
         reported: HashSet::new(),
+        ended_moved: HashSet::new(),
     };
     c.collect();
     c.solve();
-    c.diags
+    Moves {
+        diags: c.diags,
+        ended_moved: c.ended_moved,
+    }
 }
 
 /// A use that moves a place.
@@ -36,9 +48,6 @@ struct Move {
     /// The function that takes the value, when a call moves it.
     into: Option<String>,
 }
-
-/// A block and a statement in it.
-type Point = (usize, usize);
 
 /// How a statement uses a place.
 #[derive(Clone, Copy, PartialEq)]
@@ -57,6 +66,7 @@ struct Checker<'a> {
     diags: Vec<Diagnostic>,
     /// Moves that an error has already named: one error for each is enough.
     reported: HashSet<usize>,
+    ended_moved: HashSet<Point>,
 }
 
 impl Checker<'_> {
@@ -242,7 +252,13 @@ impl Checker<'_> {
                     }
                     state.retain(|m| !to.is_prefix_of(&self.moves[*m].place));
                 }
-                StmtKind::End(l) => state.retain(|m| self.moves[*m].place.local != *l),
+                StmtKind::End(l) => {
+                    let before = state.len();
+                    state.retain(|m| self.moves[*m].place.local != *l);
+                    if state.len() != before {
+                        self.ended_moved.insert(at);
+                    }
+                }
                 _ => {}
             }
         }

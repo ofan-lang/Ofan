@@ -121,6 +121,11 @@ impl Ty {
         })
     }
 
+    /// The type without its regions, for a place whose regions are inferred.
+    pub fn erased(&self) -> Ty {
+        self.map_regions(&mut |_| Region::Erased)
+    }
+
     /// Puts arguments in the place of type and region parameters.
     pub fn subst(&self, types: &HashMap<String, Ty>, regions: &HashMap<String, Region>) -> Ty {
         let with_regions = if regions.is_empty() {
@@ -248,10 +253,10 @@ impl Items {
             roles: region_params(&PRELUDE),
             copy_traits: HashMap::new(),
         };
-        items.add(&PRELUDE);
+        items.add(&PRELUDE, true);
         items.hide(file);
         items.roles.extend(region_params(file));
-        items.add(file);
+        items.add(file, false);
         items
     }
 
@@ -292,7 +297,8 @@ impl Items {
         }
     }
 
-    fn add(&mut self, file: &File) {
+    /// In the prelude every written receiver is a contract, as in an exported method.
+    fn add(&mut self, file: &File, exported: bool) {
         for item in &file.items {
             match &item.kind {
                 ItemKind::TypeAlias(a) if a.generics.is_empty() => {
@@ -353,7 +359,7 @@ impl Items {
                     let sig = self.sig(f, &scope, None, false);
                     self.fns.insert(f.name.name.clone(), Rc::new(sig));
                 }
-                ItemKind::Impl(i) => self.add_impl(i),
+                ItemKind::Impl(i) => self.add_impl(i, exported),
                 _ => {}
             }
         }
@@ -380,7 +386,7 @@ impl Items {
         }
     }
 
-    fn add_impl(&mut self, i: &ImplDecl) {
+    fn add_impl(&mut self, i: &ImplDecl, exported: bool) {
         let scope = self.impl_scope(i);
         let self_ty = scope.self_ty.clone().unwrap_or(Ty::Unknown);
         let key = type_key(&self_ty);
@@ -403,7 +409,7 @@ impl Items {
             let mut inner = self.scope(&[&i.generics, &f.generics], scope.self_ty.clone());
             inner.self_ty = scope.self_ty.clone();
             // A trait or an exported method states its receiver; the rest infer it (6.3).
-            let fixed = i.trait_.is_some() || item.vis == Visibility::Pub;
+            let fixed = exported || i.trait_.is_some() || item.vis == Visibility::Pub;
             let sig = Rc::new(self.sig(f, &inner, Some(key), fixed));
             self.methods
                 .entry((key.clone(), name))
