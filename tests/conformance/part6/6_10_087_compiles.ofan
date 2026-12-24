@@ -1,0 +1,22 @@
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Folder {
+    name: String,
+    size: i64,
+    parent: Option<Handle<Folder>>,
+    children: Vec<Handle<Folder>>,
+}
+
+fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
+    let mut sum = t[h].size;
+    for c in &t[h].children { sum += total(t, *c); }
+    sum
+}
+
+fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
+    match t[h].parent {
+        Some(p) => f"{path(t, p)}/{t[h].name}",
+        None => t[h].name.clone(),
+    }
+}
