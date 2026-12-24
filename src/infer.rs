@@ -2191,9 +2191,28 @@ impl<'a> Infer<'a> {
         Ok(self.expr(Kind::FnItem(call), ty, span))
     }
 
-    /// A call of a value whose type is a function pointer `fn(A) -> R`.
+    /// The signature of a value that can be called: a function pointer, or a type whose
+    /// requirements include `Fn`, `FnMut` or `FnOnce` (4.10).
+    fn fn_signature(&self, ty: &Ty) -> Option<(Vec<Ty>, Ty)> {
+        // A `&F`, `&mut F` or `Box<F>` is called like the `F` it holds (4.10).
+        if let Ty::Fn(params, ret) = ty.peeled() {
+            return Some((params.to_vec(), (**ret).clone()));
+        }
+        let family =
+            |tr: TraitId| matches!(self.p.traits[tr].name.as_str(), "Fn" | "FnMut" | "FnOnce");
+        self.env.iter().find_map(|need| match need.args.first() {
+            Some(Ty::Fn(params, ret)) if need.ty == *ty && family(need.trait_) => {
+                Some((params.to_vec(), (**ret).clone()))
+            }
+            _ => None,
+        })
+    }
+
+    /// A call of a value whose type is a function pointer `fn(A) -> R`, or a type parameter
+    /// with an `Fn`, `FnMut` or `FnOnce` requirement.
     fn call_value(&mut self, callee: Expr, args: &[Ast], span: Span) -> Res<Expr> {
-        let Ty::Fn(params, ret) = self.shallow(&self.of(&callee)) else {
+        let cty = self.shallow(&self.of(&callee));
+        let Some((params, ret)) = self.fn_signature(&cty) else {
             return unsupported(callee.span, "a call of a value");
         };
         if args.len() != params.len() {
@@ -2209,7 +2228,7 @@ impl<'a> Infer<'a> {
         for (a, p) in args.iter().zip(params.iter()) {
             out.push(self.check(a, p)?);
         }
-        Ok(self.expr(Kind::CallValue(Box::new(callee), out), (*ret).clone(), span))
+        Ok(self.expr(Kind::CallValue(Box::new(callee), out), ret, span))
     }
 
     fn finish_call(

@@ -1332,6 +1332,8 @@ impl Program {
     pub fn is_copy(&self, t: &Ty, env: &[Need]) -> bool {
         match t {
             Ty::Int(_) | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Char | Ty::Void | Ty::Never => true,
+            // A function pointer and a function item are Copy (4.12, 6.1).
+            Ty::Fn(..) => true,
             Ty::Ref(m, _) => !m,
             Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t, env)),
             Ty::Array(t, _) => self.is_copy(t, env),
@@ -1480,8 +1482,24 @@ impl Program {
         if !t_.library {
             return false;
         }
-        // A function pointer satisfies `Fn`, `FnMut` and `FnOnce` for its own signature.
+        // A function pointer satisfies `Fn`, `FnMut` and `FnOnce` for its own signature. So
+        // does `&F` for `Fn`, `&mut F` for `FnMut`, and `Box<F>` with the kind of `F` (4.10).
         if matches!(t_.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            let name = t_.name.as_str();
+            if let Ty::Ref(mutable, inner) = t {
+                // `&F` is `Fn`; `&mut F` is `FnMut`; both reach `FnOnce` through the supers.
+                let ok = match name {
+                    "Fn" => !mutable,
+                    _ => true,
+                };
+                return ok && self.implements(inner, tr, args, env).is_some();
+            }
+            if let Ty::Adt(id, bargs) = t
+                && self.adts[*id].name == "Box"
+                && let [inner] = &bargs[..]
+            {
+                return self.implements(inner, tr, args, env).is_some();
+            }
             return matches!(t, Ty::Fn(..))
                 && args
                     .first()

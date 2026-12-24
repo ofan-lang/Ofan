@@ -298,6 +298,64 @@ fn main() {
 }
 
 #[test]
+fn a_function_pointer_is_copy() {
+    prints(
+        r#"
+fn d(x: i32) -> i32 { x }
+fn main() {
+    let p: fn(i32) -> i32 = d;
+    print(p(1));
+    print(p(2));              # a second call: `p` is not moved
+    let q = p;                # a copy
+    print(p(3));              # `p` stays usable
+    print(q.clone()(4));      # `clone` of a function pointer
+}
+"#,
+        "1\n2\n3\n4",
+    );
+}
+
+#[test]
+fn a_requirement_calls_a_function_pointer() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn apply_twice<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(f(x)) }
+fn by_ref<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(x) }
+fn by_mut<F needs FnMut<fn(i32) -> i32>>(mut f: F, x: i32) -> i32 { f(x) }
+fn main() {
+    print(apply_twice(double, 5));   # a function with a name meets `Fn`
+    let p: fn(i32) -> i32 = double;
+    print(by_ref(&p, 5));            # `&F` meets `Fn`
+    print(by_mut(&mut p, 6));        # `&mut F` meets `FnMut`
+}
+"#,
+        "20\n10\n12",
+    );
+}
+
+#[test]
+fn function_pointers_in_structures_and_results() {
+    prints(
+        r#"
+fn hi() { print("hi"); }
+fn inc(x: i32) -> i32 { x + 1 }
+fn dec(x: i32) -> i32 { x - 1 }
+fn chooser(up: bool) -> fn(i32) -> i32 { if up { inc } else { dec } }
+fn main() {
+    let h: fn() = hi;                 # no arguments, no result
+    h();
+    let ops: Vec<fn(i32) -> i32> = Vec::from([inc, dec]);
+    for op in &ops { print(op(10)); } # a `Vec` of pointers, called through `&`
+    let f = chooser(true);            # a function that returns a pointer
+    print(f(41));
+}
+"#,
+        "hi\n11\n9\n42",
+    );
+}
+
+#[test]
 fn nothing_runs_before_everything_is_supported() {
     let (ended, out, _) = execute("fn main() { print(1); let f = fn(x) x + 1; }");
     assert!(matches!(ended, Ended::Unsupported(_, what) if what == "closures"));

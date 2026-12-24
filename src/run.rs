@@ -943,9 +943,16 @@ impl<'a, 'o> Machine<'a, 'o> {
             }
             Kind::FnItem(call) => Value::Func(fr.inst.calls[*call].clone()),
             Kind::CallValue(callee, args) => {
-                let target = match self.eval(fr, callee)? {
-                    Value::Func(t) => t,
-                    v => unreachable!("a call of a function pointer, not {v:?}"),
+                // The value may be a function pointer, or a reference or box that holds one:
+                // `&F`, `&mut F` and `Box<F>` all satisfy the closure traits (4.10).
+                let mut v = self.eval(fr, callee)?;
+                let target = loop {
+                    match v {
+                        Value::Func(t) => break t,
+                        Value::Ref(p) => v = self.get(&p, span)?.clone(),
+                        Value::Boxed(b) => v = *b,
+                        other => unreachable!("a call of a function pointer, not {other:?}"),
+                    }
                 };
                 let types: Vec<TypeId> = args.iter().map(|e| fr.ty(e)).collect();
                 let args = self.eval_all(fr, args, &types)?;
