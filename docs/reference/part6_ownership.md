@@ -1,6 +1,6 @@
 ## Part 6. Ownership and regions
 
-This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports.
+This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports. Section 6.10 describes arenas and handles, the Level 1 way to write values that refer to each other.
 
 In the messages shown here, a line number counts from the first code line below the marker comments of the example.
 
@@ -16,6 +16,7 @@ Every value has one owner. A use of a value either copies it, when its type is C
 - These are Copy: numbers, `bool`, `char`, `void`, `never`, shared references (`&T`), raw pointers, function pointers and function items.
 - Tuples, arrays, structs, enums and closures made only of Copy parts are Copy.
 - `&mut T` is not Copy, and neither are `String`, `Vec` and `Box`.
+- `Marker<T>` and `Handle<T>` are Copy for every `T`, also when `T` is Move (see 6.8 and 6.10).
 - There is no size limit on Copy. Size only gives a warning (see Large copies below).
 - A struct or enum is Copy or Move by inference. The programmer writes nothing.
 - A type that is not Copy is Move.
@@ -567,6 +568,8 @@ A `&` written in a struct or enum field without a region is an error. The help l
 struct User { name: &str, age: u32 }
 ```
 
+When the type of the field contains a `&` to the struct being declared, as in `struct Unit { target: &Unit }`, the help also suggests `Handle<Unit>`, for elements that live in an `Arena` (see 6.10).
+
 `static` is a region word: `&static T` is a reference that lives for the whole program, as a string literal does.
 
 ---
@@ -645,6 +648,7 @@ fn main() {
 - The help depends on the use, and `move self` comes last.
 - When the path is the result, the helps are a borrowed result (`-> &str` with `&self.name`, which comes from `self`), then `self.name.clone()`, then `move self`.
 - When the path is replaced in place (`self.state = match self.state { ... }`), the help is `take` or `replace`.
+- When the path is the argument of `print`, `print_inline` or `eprint`, the help is the one of 5.11, which has no copy.
 - Any other use gets `&self.items` to read it, then `.clone()`, then `move self`.
 
 ```ofan
@@ -1195,6 +1199,7 @@ fn count(t: Token<..>) { }
 
 - A `&` without a tag in a field of a struct or enum, outside a function type, is an error. A region argument of a type in a field is written by name, never omitted or `_`.
 - The help lists three fixes: an owned type (`String` for `&str`, `Vec<T>` for `&[T]`, `T` or `Box<T>` for `&T`); `&static str` if every value is a literal or a static; and the tag with its declaration.
+- When the type of the field contains a `&` to the struct being declared, a fourth fix follows: `Handle<T>`, for elements that live in an `Arena` (see 6.10).
 - The same order applies to a `&` inside a field type (`Vec<&str>`) and to an untagged `&` in an alias.
 - A type has no hidden region parameter: the regions of a type are the ones it declares.
 
@@ -1552,3 +1557,203 @@ These come from the signature and are unchanged by this section.
 - Bounds and requirements, dispatchability through `dyn`, the sizedness of parameters and opaque results (see Part 4).
 - Adding a region parameter to a public type breaks every use that writes the type. A use written `Parser<..>` survives an added region.
 - The variance of a public type can be pinned with `@variance` (6.8), so that an edit to a field cannot change it unnoticed.
+
+---
+
+## 6.10 Arenas and handles: values that refer to each other
+
+A graph, a tree whose nodes know their parent, and game units that target each other are values that refer to each other. An `Arena<T>` owns all of them, and a `Handle<T>` names one. This section is Level 1: it needs no region tag.
+
+### The two types
+
+- `Arena<T>` is a collection that owns its elements. `Handle<T>` is a small value that names one element. Both are in `std::collections`, and neither is in the prelude.
+- `insert` returns the handle of the new element. Only an arena makes handles.
+- `Handle<T>` is Copy for every `T`, also when `T` is Move. It holds no `T` and borrows nothing.
+- A struct may hold a `Handle` of its own type with no `Box`.
+- `Arena<T>` is Move. Destroying it destroys its elements, so elements that refer to each other in a cycle are freed with their arena.
+- `Arena::new()` allocates nothing and is a constant expression. `insert` cannot run at compile time.
+- For every `T`, `Handle<T>` is Send and Share, and it implements `Equal`, `Hash`, `Compare`, `Ord` and `Debug`. So a handle can be a key of a map or part of an entry in a priority queue. The order of handles is total and has no meaning.
+- `Arena<T>` is Send and Share when `T` is. It implements `Default`, and `Debug` when `T` does. It does not implement `Equal`, `Hash` or `FromIterator`.
+- Both are covariant in `T` (see 6.8).
+- Arenas need `alloc`. On a target with no atomic addition of 32 bits, `insert` turns interrupts off for a moment. Where it cannot, it is a compile error that names the missing support.
+
+| Method | Result |
+| --- | --- |
+| `new()`, `with_capacity(n)` | An empty arena. |
+| `insert(v)` | `Handle<T>` |
+| `get(h)`, `get_mut(h)` | `Option<&T>`, `Option<&mut T>` |
+| `get_two_mut(a, b)` | `Option<(&mut T, &mut T)>`, in the order of the arguments. |
+| `contains(h)` | `bool` |
+| `remove(h)` | `Option<T>` |
+| `g[h]` | The element, as a place. `g[h] = v` replaces it, and its handles stay valid. |
+| `retain(f)` | Keeps the elements for which `f`, given a `&T`, returns `true`. |
+| `handles()` | `Vec<Handle<T>>`, an owned list. |
+| `iter()`, `iter_mut()` | Iterators of `(Handle<T>, &T)` and `(Handle<T>, &mut T)`. They have no `rev`. |
+| `len()`, `is_empty()`, `clear()` | As in the other collections. |
+
+```ofan
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Folder {
+    name: String,
+    size: i64,
+    parent: Option<Handle<Folder>>,
+    children: Vec<Handle<Folder>>,
+}
+
+fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
+    let mut sum = t[h].size;
+    for c in &t[h].children { sum += total(t, *c); }
+    sum
+}
+
+fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
+    match t[h].parent {
+        Some(p) => f"{path(t, p)}/{t[h].name}",
+        None => t[h].name.clone(),
+    }
+}
+```
+
+### A handle that names nothing
+
+- After `remove`, `retain` or `clear`, no handle names the removed element. An element inserted later never takes its handle.
+- A handle names nothing in an arena that it does not come from, except in a clone of its arena (see below).
+- With such a handle, `get`, `get_mut`, `get_two_mut` and `remove` give `None`, and `contains` gives `false`.
+- `g[h]` is then a runtime failure (see Part 7). The message says whether the element was removed or the handle comes from another arena. In a clone, where the arena cannot always tell, it names both cases. It suggests `get`.
+- `get_two_mut(a, b)` also gives `None` when both handles name the same element.
+- An arena tells its handles from those of 2^32 other arenas of the program. After that many, an old handle may name an element of a newer arena. This is never a memory error.
+
+```ofan
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Unit { hp: i32, dmg: i32, target: Option<Handle<Unit>> }
+
+fn attack(units: &mut Arena<Unit>, h: Handle<Unit>) -> Option<void> {
+    let u = units.get(h)?;
+    let dmg = u.dmg;
+    let t = u.target?;
+    let enemy = units.get_mut(t)?;
+    enemy.hp -= dmg;
+    if enemy.hp <= 0 { units.remove(t); }
+    Some(void)
+}
+```
+
+```ofan
+# panics
+use std::collections::Arena;
+
+fn main() {
+    let mut names = Arena::new();
+    let h = names.insert(String::from("ana"));
+    names.remove(h);
+    names.insert(String::from("eva"));
+    print(&names[h]);           # the element of `h` was removed; `h` does not name "eva"
+}
+```
+
+### Cloning an arena
+
+- `Arena<T>` is `Clone` when `T` is.
+- A handle made before the clone names the element in the original and its counterpart in the clone. So the handles stored inside the elements work in the clone.
+- A handle made after the clone names an element only in the arena that made it, and in later clones of that arena.
+
+```ofan
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Hero { hp: i32 }
+derive Clone on Hero;
+
+fn main() {
+    let mut heroes = Arena::new();
+    let ana = heroes.insert(Hero { hp = 10 });
+    let save = heroes.clone();
+    heroes[ana].hp = 0;
+    heroes = save;
+    print(heroes[ana].hp);      # 10
+}
+```
+
+### Loops over an arena
+
+- `for (h, x) in &g` gives each handle and a `&T`. `for (h, x) in &mut g` gives a `&mut T`, and `for (h, x) in g` consumes the arena.
+- The order of a loop, of `handles()` and of destroying the elements is the order of insertion while nothing has been removed. After a removal it is unspecified, but the same operations give the same order on every run with the same version of the library.
+- A loop over `&g` or `&mut g` borrows the whole arena, so its body cannot insert or remove. The help shows `for h in g.handles()`. That list may hold a handle whose element the loop has already removed, so its body asks with `get`.
+- A loop over a collection inside an element also borrows the whole arena. When the collection holds Copy elements, such as handles, the help shows a loop over a copy of it, `for m in g[n].edges.clone()`. For an array, a slice, a `Vec` or a `Deque` it then shows a loop over positions, which copies nothing.
+
+```ofan
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Node { visits: i32, edges: Vec<Handle<Node>> }
+
+fn visit_copy(g: &mut Arena<Node>, n: Handle<Node>) {
+    for m in g[n].edges.clone() { g[m].visits += 1; }
+}
+
+fn visit_positions(g: &mut Arena<Node>, n: Handle<Node>) {
+    for i in 0..g[n].edges.len() {
+        let m = g[n].edges[i];
+        g[m].visits += 1;
+    }
+}
+```
+
+```ofan
+# error: `g` is changed while the `for` on line 6 still borrows it
+#   help: `for m in g[n].edges.clone()`
+#   help: or `for i in 0..g[n].edges.len()` with `let m = g[n].edges[i];`, which copies nothing
+use std::collections::(Arena, Handle);
+
+struct Node { visits: i32, edges: Vec<Handle<Node>> }
+
+fn visit(g: &mut Arena<Node>, n: Handle<Node>) {
+    for m in &g[n].edges { g[*m].visits += 1; }
+}
+```
+
+### Two elements at once
+
+An index borrows the whole arena (see 6.2), so two elements cannot be borrowed with `&mut` through `g[a]` and `g[b]`. `get_two_mut` gives both.
+
+```ofan
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Unit { hp: i32, dmg: i32 }
+
+fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
+    if let Some((a, b)) = units.get_two_mut(x, y) {
+        b.hp -= a.dmg;
+        a.hp -= b.dmg;
+    }
+}
+```
+
+```ofan
+# error: `units` is borrowed with `&mut` twice, and `a` is used again on line 8
+#   help: `units.get_two_mut(x, y)`
+use std::collections::(Arena, Handle);
+
+struct Unit { hp: i32, dmg: i32 }
+
+fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
+    let a = &mut units[x];
+    let b = &mut units[y];
+    b.hp -= a.dmg;
+}
+```
+
+### When the help suggests an arena
+
+An error where two places need to own one value, or where a `&mut` is needed while a `&` is live, suggests these fixes in this order.
+
+1. `clone`, when an independent copy is enough.
+2. Restructuring the code.
+3. An index into a `Vec`, when nothing is removed from the list.
+4. An `Arena`, when elements are removed or refer to each other.
+5. `Rc` with `Cell` or `RefCell`, which is Level 2.

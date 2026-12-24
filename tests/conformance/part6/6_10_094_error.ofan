@@ -1,0 +1,11 @@
+# error: `units` is borrowed with `&mut` twice, and `a` is used again on line 8
+#   help: `units.get_two_mut(x, y)`
+use std::collections::(Arena, Handle);
+
+struct Unit { hp: i32, dmg: i32 }
+
+fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
+    let a = &mut units[x];
+    let b = &mut units[y];
+    b.hp -= a.dmg;
+}
