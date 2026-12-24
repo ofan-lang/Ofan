@@ -1,0 +1,7 @@
+# error: `name` was moved on line 3
+#   help: `print(f"{name}")` or `print(&name)` on line 3 to keep it
+fn main() {
+    let name = String::from("Ana");
+    print(name);
+    print(name);
+}

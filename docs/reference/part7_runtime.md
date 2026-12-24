@@ -727,12 +727,14 @@ A write error of `print` is handled as 7.1 says. A program that wants to see the
 
 An assertion is a function that fails when its condition is false, and it is always checked.
 
-- `assert(cond: bool)`, `assert_msg(cond: bool, msg)`, `assert_eq(left, right)`, `assert_ne(left, right)`, `unreachable() -> never` and `todo() -> never` are in the prelude of `core`.
+- `assert(cond: bool)`, `assert_msg(cond: bool, msg: M)`, `assert_eq(left: T, right: T)`, `assert_ne(left: T, right: T)`, `unreachable() -> never` and `todo() -> never` are in the prelude of `core`.
 - `msg` of `assert_msg` is any `Display` value.
 - A failed assertion is a runtime failure (see 7.1).
 - Assertions are always checked. No build mode removes them, and there is no `debug_assert`.
-- `assert_eq` and `assert_ne` compare their operands as `left == right` and `left != right` do. References are removed, a literal takes its type from the other side, and both operands are borrowed, not moved. Both types need `Debug`.
-- `assert_eq` and `assert_ne` are known to the compiler. They cannot be named as values. A function pointer or an `Fn` bound made from them is an error that says so.
+- `assert_eq` and `assert_ne` are ordinary functions: `fn assert_eq<T needs Equal + Debug>(left: T, right: T)`. They can be named as values.
+- Both operands have one type. An untyped literal takes it from the other operand, but not through a reference: `assert_eq(*r, 5)`. When the first operand fixes the type, the second may convert to it (see Part 4).
+- An operand that is not Copy is moved. `assert_eq(&a, &b)` compares two values and keeps both.
+- The error for two types that `==` would compare gives a call that compiles: `assert_eq(name.as_str(), "Ana")`. When no conversion gives both operands one type, it gives `assert(a == b)`.
 - The four assertions are also allowed in constant expressions (see Part 8).
 - `assert` cannot print the text of its condition. Use `assert_msg` or `assert_eq` for a readable message.
 
@@ -771,7 +773,7 @@ fn main() {
     assert_eq(parts.len(), 2);                 # 2 is typed usize from the left side
     assert_eq(parts[0], "a");
     let name = String::from("Ana");
-    assert_eq(name, "Ana");                    # String compared with str; name is not moved
+    assert_eq(name.as_str(), "Ana");           # both are a &str; name is not moved
     assert_msg(name.len() == 3, f"name was {name}");
 }
 ```
@@ -811,5 +813,41 @@ fn pick(n: i32) -> i32 {
 
 fn main() {
     let x = pick(2);
+}
+```
+
+```ofan
+# compiles
+derive Equal, Debug on Point;
+move struct Point { x: i32, y: i32 }
+
+fn main() {
+    let a = Point { x = 1, y = 2 };
+    let b = Point { x = 1, y = 2 };
+    assert_eq(&a, &b);           # borrows both
+    assert_eq(a, b);             # moves both: neither is used again
+}
+```
+
+```ofan
+# error: `a` was moved on line 7
+#   help: `assert_eq(&a, &b)` on line 7 to keep both
+derive Equal, Debug on Point;
+move struct Point { x: i32, y: i32 }
+
+fn main() {
+    let a = Point { x = 1, y = 2 };
+    let b = Point { x = 1, y = 2 };
+    assert_eq(a, b);
+    print(f"{a.x}");
+}
+```
+
+```ofan
+# error: `name` is a `String` and "Ana" is a `&str`; `assert_eq` compares two values of one type
+#   help: `assert_eq(name.as_str(), "Ana")`
+fn main() {
+    let name = String::from("Ana");
+    assert_eq(name, "Ana");
 }
 ```
