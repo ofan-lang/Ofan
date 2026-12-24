@@ -648,6 +648,7 @@ fn main() {
 - The help depends on the use, and `move self` comes last.
 - When the path is the result, the helps are a borrowed result (`-> &str` with `&self.name`, which comes from `self`), then `self.name.clone()`, then `move self`.
 - When the path is replaced in place (`self.state = match self.state { ... }`), the help is `take` or `replace`.
+- When the path is the argument of `print`, `print_inline` or `eprint`, the help is the one of 5.11, which has no copy.
 - Any other use gets `&self.items` to read it, then `.clone()`, then `move self`.
 
 ```ofan

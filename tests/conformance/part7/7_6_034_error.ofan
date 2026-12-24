@@ -1,0 +1,6 @@
+# error: `name` is a `String` and "Ana" is a `&str`; `assert_eq` compares two values of one type
+#   help: `assert_eq(name.as_str(), "Ana")`
+fn main() {
+    let name = String::from("Ana");
+    assert_eq(name, "Ana");
+}
