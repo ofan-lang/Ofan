@@ -47,6 +47,16 @@ fn parse_header(text: &str) -> Option<Expected> {
     Some(Expected::Error { message, help })
 }
 
+/// The code of a case: a message counts its lines from the first one below the marker
+/// comments (Part 6 of the reference).
+fn code_of(text: &str) -> &str {
+    let mut rest = text;
+    while rest.starts_with('#') {
+        rest = rest.split_once('\n').map_or("", |(_, r)| r);
+    }
+    rest
+}
+
 fn cases() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
     let mut out = Vec::new();
@@ -85,7 +95,7 @@ fn conformance_suite() {
             fragments += 1;
             continue;
         }
-        match (check(&text), &expected) {
+        match (check(code_of(&text)), &expected) {
             (CheckOutcome::Unsupported(_), _) => unsupported += 1,
             (CheckOutcome::Accepted, Expected::Compiles | Expected::Panics) => passed += 1,
             (CheckOutcome::Rejected(d), Expected::Error { message, .. })
@@ -93,7 +103,10 @@ fn conformance_suite() {
             {
                 passed += 1
             }
-            _ => failed += 1,
+            (outcome, _) => {
+                failed += 1;
+                println!("failed: {}: {outcome:?}", case_name(f));
+            }
         }
     }
 
