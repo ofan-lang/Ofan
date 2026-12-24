@@ -5,15 +5,17 @@
 //! reject the others with the error the reference gives.
 //!
 //! Today it reads a file (Part 1), parses it (Parts 2 to 5), resolves names (Parts 2.2 to
-//! 3.9) and type-checks part of it (starting at 2.1). A file with a lexical, syntax, name
-//! or type error is rejected. A file that passes these stages is reported as unsupported,
-//! because ownership and regions are not checked yet and inference is only partial.
+//! 3.9), type-checks part of it (starting at 2.1) and finds what each returned borrow
+//! borrows from (6.4). A file with an error in one of these stages is rejected. A file that
+//! passes them is reported as unsupported, because ownership and regions are not checked
+//! yet and inference is only partial.
 
 pub mod ast;
 pub mod diag;
 pub mod lexer;
 pub mod parser;
 pub mod resolve;
+pub mod sources;
 pub mod token;
 pub mod typeck;
 
@@ -66,7 +68,8 @@ pub fn check(source: &str) -> CheckOutcome {
             if !errors.is_empty() {
                 return CheckOutcome::Rejected(errors);
             }
-            let errors = typeck::check_types(&parsed.file);
+            let mut errors = typeck::check_types(&parsed.file);
+            errors.extend(sources::check_sources(&parsed.file));
             if errors.is_empty() {
                 CheckOutcome::Unsupported("ownership and regions are not checked yet")
             } else {
