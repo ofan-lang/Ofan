@@ -279,6 +279,25 @@ fn a_program_ends_with_its_code() {
 }
 
 #[test]
+fn function_pointers_are_values_that_run() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+struct Op { run: fn(i32) -> i32 }
+fn main() {
+    let g: fn(i32) -> i32 = double;       # a function with a name as a value
+    print(apply(double, 3));              # passed as an argument
+    print(g(4));                          # called through a local
+    let op = Op { run = double };
+    print((op.run)(5));                   # called through a field
+}
+"#,
+        "6\n8\n10",
+    );
+}
+
+#[test]
 fn nothing_runs_before_everything_is_supported() {
     let (ended, out, _) = execute("fn main() { print(1); let f = fn(x) x + 1; }");
     assert!(matches!(ended, Ended::Unsupported(_, what) if what == "closures"));

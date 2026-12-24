@@ -6,6 +6,13 @@
 
 trait Copy {}
 trait Sized {}
+
+# Closures and function pointers. `S` is a function type that gives the signature.
+# Only the compiler implements these. `Fn` implies `FnMut`, which implies `FnOnce`.
+trait FnOnce<S> {}
+trait FnMut<S> needs FnOnce<S> {}
+trait Fn<S> needs FnMut<S> {}
+
 trait Drop { fn drop(mut self); }
 trait Clone { fn clone(self) -> Self; }
 trait Default { fn default() -> Self; }

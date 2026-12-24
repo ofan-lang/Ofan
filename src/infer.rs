@@ -814,7 +814,7 @@ impl<'a> Infer<'a> {
                     };
                     Ok(self.expr(Kind::Const(*c), ty, span))
                 }
-                Some(Name::Fn(_)) => unsupported(span, "a function used as a value"),
+                Some(Name::Fn(id)) => self.fn_value(*id, span),
                 Some(Name::Other(_, what)) => unsupported(span, *what),
                 Some(_) => error(span, format!("`{name}` is a type, not a value"), ""),
                 None if is_prelude(name) => unsupported(
@@ -2099,14 +2099,22 @@ impl<'a> Infer<'a> {
     // ---- calls ----
 
     fn call(&mut self, f: &Ast, args: &[Ast], want: Option<&Ty>, span: Span) -> Res<Expr> {
-        let ExprKind::Path(p) = &strip(f).kind else {
-            return unsupported(f.span, "a call of a value");
+        let fe = strip(f);
+        // A call of a value whose type is a function pointer: a local, a field, or any
+        // expression that is not a path to an item.
+        let is_value = match &fe.kind {
+            ExprKind::Path(p) => {
+                p.segments.len() == 1 && self.lookup(&p.segments[0].name.name).is_some()
+            }
+            _ => true,
         };
-        if let [seg] = p.segments.as_slice()
-            && self.lookup(&seg.name.name).is_some()
-        {
-            return unsupported(f.span, "a call of a value");
+        if is_value {
+            let callee = self.infer(fe, None)?;
+            return self.call_value(callee, args, span);
         }
+        let ExprKind::Path(p) = &fe.kind else {
+            unreachable!("a path call")
+        };
         if let Some((id, v, targs)) = self.variant(p)? {
             let p = self.p;
             let decl = &p.adts[id].variants[v];
@@ -2165,6 +2173,43 @@ impl<'a> Infer<'a> {
             SelfMode::Take => self.read(x),
             mode => self.borrow(x, mode != SelfMode::Read),
         }
+    }
+
+    /// A function with a name used as a value (4.10). Only a free function with no generics
+    /// and no requirements becomes a function pointer; anything else is not supported here.
+    fn fn_value(&mut self, id: FnId, span: Span) -> Res<Expr> {
+        let f = &self.p.fns[id];
+        let sig = f.sig.clone()?;
+        if sig.receiver.is_some() || !f.generics.is_empty() || !sig.needs.is_empty() {
+            return unsupported(span, "a function used as a value");
+        }
+        let ty = Ty::Fn(
+            sig.params.iter().cloned().collect(),
+            Rc::new(sig.ret.clone()),
+        );
+        let call = self.reach(Callee::Fn(id, Vec::new()));
+        Ok(self.expr(Kind::FnItem(call), ty, span))
+    }
+
+    /// A call of a value whose type is a function pointer `fn(A) -> R`.
+    fn call_value(&mut self, callee: Expr, args: &[Ast], span: Span) -> Res<Expr> {
+        let Ty::Fn(params, ret) = self.shallow(&self.of(&callee)) else {
+            return unsupported(callee.span, "a call of a value");
+        };
+        if args.len() != params.len() {
+            let n = params.len();
+            let s = if n == 1 { "" } else { "s" };
+            let msg = format!(
+                "this function takes {n} argument{s}, and {} are given",
+                args.len()
+            );
+            return error(span, msg, "");
+        }
+        let mut out = Vec::new();
+        for (a, p) in args.iter().zip(params.iter()) {
+            out.push(self.check(a, p)?);
+        }
+        Ok(self.expr(Kind::CallValue(Box::new(callee), out), (*ret).clone(), span))
     }
 
     fn finish_call(

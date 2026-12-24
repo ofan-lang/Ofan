@@ -155,6 +155,8 @@ pub enum Ty {
     Param(u32, Rc<str>),
     /// An associated type whose subject is not known yet, or is a parameter.
     Proj(Rc<Ty>, Rc<str>),
+    /// A function pointer type `fn(A, B) -> R`: its parameters and its result.
+    Fn(Rc<[Ty]>, Rc<Ty>),
 }
 
 impl Ty {
@@ -175,6 +177,7 @@ impl Ty {
             Ty::Slice(t) => Ty::Slice(Rc::new(t.map(f))),
             Ty::Adt(id, ts) => Ty::Adt(*id, ts.iter().map(|t| t.map(f)).collect()),
             Ty::Proj(t, n) => Ty::Proj(Rc::new(t.map(f)), n.clone()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|t| t.map(f)).collect(), Rc::new(r.map(f))),
             t => t.clone(),
         };
         f(t)
@@ -186,6 +189,7 @@ impl Ty {
                 Ty::Ref(_, t) | Ty::Slice(t) | Ty::Proj(t, _) => t.any(f),
                 Ty::Tuple(ts) | Ty::Adt(_, ts) => ts.iter().any(|t| t.any(f)),
                 Ty::Array(t, n) => t.any(f) || n.any(f),
+                Ty::Fn(ps, r) => ps.iter().any(|t| t.any(f)) || r.any(f),
                 _ => false,
             }
     }
@@ -1113,7 +1117,14 @@ impl Program {
                 Ty::Tuple(ts.iter().map(|t| self.ty(t, sc)).collect::<Res<_>>()?)
             }
             TypeKind::Path(p) => self.path_ty(p, sc)?,
-            TypeKind::Fn { .. } => return unsupported(ty.span, "function types"),
+            TypeKind::Fn { params, ret } => {
+                let params: Rc<[Ty]> = params.iter().map(|t| self.ty(t, sc)).collect::<Res<_>>()?;
+                let ret = match ret {
+                    Some(r) => self.ty(r, sc)?,
+                    None => Ty::Void,
+                };
+                Ty::Fn(params, Rc::new(ret))
+            }
             TypeKind::RawPtr { .. } => return unsupported(ty.span, "raw pointers"),
             TypeKind::Dyn { .. } => return unsupported(ty.span, "`dyn` types"),
             TypeKind::Opaque(_) => return unsupported(ty.span, "a result written with `needs`"),
@@ -1276,6 +1287,14 @@ impl Program {
             Ty::Adt(id, ts) => format!("{}<{}>", self.adts[*id].name, list(ts)),
             Ty::Param(_, n) => n.to_string(),
             Ty::Proj(t, n) => format!("{}::{n}", self.show(t)),
+            Ty::Fn(ps, r) => {
+                let ret = if **r == Ty::Void {
+                    String::new()
+                } else {
+                    format!(" -> {}", self.show(r))
+                };
+                format!("fn({}){ret}", list(ps))
+            }
         }
     }
 
@@ -1460,6 +1479,13 @@ impl Program {
         let t_ = &self.traits[tr];
         if !t_.library {
             return false;
+        }
+        // A function pointer satisfies `Fn`, `FnMut` and `FnOnce` for its own signature.
+        if matches!(t_.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            return matches!(t, Ty::Fn(..))
+                && args
+                    .first()
+                    .is_none_or(|s| s == t || s.any(&mut open) || t.any(&mut open));
         }
         // Mixed operands of a comparison go through impls of the library.
         if let Some(rhs) = args.first()

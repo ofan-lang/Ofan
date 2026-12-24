@@ -59,7 +59,7 @@ const OPS: [(&str, Op); 8] = [
 ];
 
 /// What a call reaches.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Target {
     Inst(InstId),
     /// A function that the machine supplies, with its type arguments.

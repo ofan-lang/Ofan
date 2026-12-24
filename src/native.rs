@@ -21,7 +21,7 @@ struct Call<'c> {
     int: IntTy,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Native {
     run: fn(&mut Machine<'_, '_>, Call<'_>) -> Eval,
     int: IntTy,
