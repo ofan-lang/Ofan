@@ -1,0 +1,10 @@
+# panics
+use std::collections::Arena;
+
+fn main() {
+    let mut names = Arena::new();
+    let h = names.insert(String::from("ana"));
+    names.remove(h);
+    names.insert(String::from("eva"));
+    print(&names[h]);           # the element of `h` was removed; `h` does not name "eva"
+}
