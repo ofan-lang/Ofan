@@ -1490,16 +1490,20 @@ impl<'a> Infer<'a> {
         let (a, b) = (self.of(x), self.of(y));
         let (s, t) = (self.src(x.span), self.src(y.span));
         let help = match (&a, &b) {
-            (Ty::Int(i), Ty::Int(j)) if i.bits() < j.bits() => format!(
-                "widen the narrower operand: `({s} as {}) {} {t}`",
-                j.name(),
-                op.as_str()
-            ),
-            (Ty::Int(i), Ty::Int(j)) if i.bits() > j.bits() => format!(
-                "widen the narrower operand: `{s} {} ({t} as {})`",
-                op.as_str(),
-                i.name()
-            ),
+            (Ty::Int(i), Ty::Int(j)) if i.bits() < j.bits() => {
+                let whole = |x: String| format!("{x} {} {t}", op.as_str());
+                widen(
+                    converted(s, *i, *j).map(whole),
+                    whole(format!("({s} as {})", j.name())),
+                )
+            }
+            (Ty::Int(i), Ty::Int(j)) if i.bits() > j.bits() => {
+                let whole = |y: String| format!("{s} {} {y}", op.as_str());
+                widen(
+                    converted(t, *j, *i).map(whole),
+                    whole(format!("({t} as {})", i.name())),
+                )
+            }
             _ => String::new(),
         };
         let msg = format!(
@@ -2894,6 +2898,22 @@ fn is_simple(e: &Expr) -> bool {
     }
 }
 
+/// The conversion of the library, which never changes the value, or nothing.
+fn converted(s: &str, from: IntTy, to: IntTy) -> Option<String> {
+    let sized = |t: IntTy| matches!(t, IntTy::Isize | IntTy::Usize);
+    if sized(from) || sized(to) || from.signed() && !to.signed() {
+        return None;
+    }
+    Some(format!("{}::from({s})", to.name()))
+}
+
+fn widen(library: Option<String>, cast: String) -> String {
+    match library {
+        Some(l) => format!("widen the narrower operand: `{l}`, or `{cast}`"),
+        None => format!("widen the narrower operand: `{cast}`"),
+    }
+}
+
 /// An option that the value of a hole cannot take, and what takes it (5.11).
 fn invalid_option(o: &Options, p: &Program, ty: &Ty) -> Option<(String, &'static str)> {
     let float = matches!(ty, Ty::F32 | Ty::F64);
@@ -3024,6 +3044,22 @@ mod tests {
             stop(&format!("{vec} {main}")).as_deref(),
             Some("error: `V` does not implement `Sub<V>`")
         );
+    }
+
+    #[test]
+    fn mixed_integers_are_widened_without_loss() {
+        let help = |from: &str| {
+            let source = format!("fn f(a: {from}, b: i64) -> i64 {{ a + b }}");
+            let parsed = crate::parse(&source).expect("the program parses");
+            let p = Program::collect(&parsed.file);
+            match check_bodies(&p, &parsed.text).pop() {
+                Some(Stop::Error(d)) => d.help.expect("a help"),
+                s => panic!("{s:?}"),
+            }
+        };
+        let both = "widen the narrower operand: `i64::from(a) + b`, or `(a as i64) + b`";
+        assert_eq!(help("i32"), both);
+        assert_eq!(help("u32"), both);
     }
 
     #[test]

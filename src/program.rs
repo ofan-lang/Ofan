@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
@@ -396,7 +397,9 @@ pub enum Found {
 }
 
 /// The library, written in the language itself.
-fn library() -> Vec<File> {
+static LIBRARY: LazyLock<File> = LazyLock::new(library);
+
+fn library() -> File {
     let int = include_str!("integer.ofan");
     let float = include_str!("float.ofan");
     let mut sources = vec![
@@ -410,10 +413,12 @@ fn library() -> Vec<File> {
     sources.extend(with_sign.map(|i| signed.replace("Integer", i.name())));
     sources.push(conversions());
     sources.extend(["f32", "f64"].map(|f| float.replace("Float", f)));
-    sources
-        .iter()
-        .map(|s| crate::parse(s).expect("the library parses").file)
-        .collect()
+    let mut all = File { items: Vec::new() };
+    for s in &sources {
+        all.items
+            .extend(crate::parse(s).expect("the library parses").file.items);
+    }
+    all
 }
 
 /// The conversions between number types (4.3): `From` where nothing is lost on any target,
@@ -494,11 +499,7 @@ impl Program {
             library: true,
             solving: RefCell::default(),
         };
-        let mut all = File { items: Vec::new() };
-        for f in library() {
-            all.items.extend(f.items);
-        }
-        p.add(&all);
+        p.add(&LIBRARY);
         p.library = false;
         p.add(file);
         p
