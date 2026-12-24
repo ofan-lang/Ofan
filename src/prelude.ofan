@@ -19,14 +19,14 @@ move struct Iter<r1, T> { items: &r1 [T] }
 move struct IterMut<r1, T> { items: &r1 mut [T] }
 move struct Chars<r1> { text: &r1 str }
 
-fn print<T needs Display>(x: T) { todo() }
-fn print_inline<T needs Display>(x: T) { todo() }
-fn eprint<T needs Display>(x: T) { todo() }
+fn print<T needs Display>(x: T) { std::io::write_out(f"{x}\n".to_string()) }
+fn print_inline<T needs Display>(x: T) { std::io::write_out(x.to_string()) }
+fn eprint<T needs Display>(x: T) { std::io::write_err(f"{x}\n".to_string()) }
 fn drop<T>(x: T) {}
 fn replace<T>(place: &mut T, value: T) -> T { todo() }
-fn take<T>(place: &mut T) -> T { todo() }
+fn take<T needs Default>(place: &mut T) -> T { replace(place, T::default()) }
 fn swap<T>(a: &mut T, b: &mut T) { todo() }
-fn panic<T needs Display>(message: T) -> never { todo() }
+fn panic<T needs Display>(message: T) -> never { std::panic::fail(message.to_string()) }
 fn assert(cond: bool) { if !cond { panic("assertion failed") } }
 fn assert_eq<T needs Equal + Debug>(left: T, right: T) {
     if !(left == right) { panic(f"assertion failed: left == right\nleft: {left:?}\nright: {right:?}") }
@@ -35,7 +35,7 @@ fn assert_ne<T needs Equal + Debug>(left: T, right: T) {
     if !(left != right) { panic(f"assertion failed: left != right\nleft: {left:?}\nright: {right:?}") }
 }
 fn assert_msg<T needs Display>(cond: bool, message: T) { if !cond { panic(message) } }
-fn todo() -> never { todo() }
+fn todo() -> never { panic("not implemented yet") }
 fn unreachable() -> never { panic("entered unreachable code") }
 
 impl<T> Box<T> {
@@ -55,12 +55,20 @@ impl<T> Vec<T> {
 
 impl<T> [T] {
     fn len(self) -> usize { todo() }
-    fn is_empty(self) -> bool { todo() }
+    fn is_empty(self) -> bool { self.len() == 0 }
     fn get(self, at: usize) -> Option<&T> { todo() }
     fn get_mut(mut self, at: usize) -> Option<&mut T> { todo() }
     fn first(self) -> Option<&T> { self.get(0) }
-    fn last(self) -> Option<&T> { todo() }
-    fn contains<T needs Equal>(self, value: &T) -> bool { todo() }
+    fn last(self) -> Option<&T> {
+        if self.is_empty() { None } else { self.get(self.len() - 1) }
+    }
+    fn contains<T needs Equal>(self, value: &T) -> bool {
+        let mut items = self.iter();
+        while let Some(x) = items.next() {
+            if x == value { return true; }
+        }
+        false
+    }
     fn iter(self) -> Iter<_, T> { todo() }
     fn iter_mut(mut self) -> IterMut<_, T> { todo() }
     fn sort<T needs Ord>(mut self) { todo() }
@@ -70,7 +78,7 @@ impl<T> [T] {
 
 impl String {
     fn new() -> String { todo() }
-    fn from(text: &str) -> String { todo() }
+    fn from(text: &str) -> String { text.to_string() }
     fn push(mut self, c: char) { todo() }
     fn push_str(mut self, text: &str) { todo() }
     fn as_str(self) -> &str { todo() }
@@ -79,7 +87,7 @@ impl String {
 
 impl str {
     fn len(self) -> usize { todo() }
-    fn is_empty(self) -> bool { todo() }
+    fn is_empty(self) -> bool { self.len() == 0 }
     fn to_string(self) -> String { todo() }
     fn to_uppercase(self) -> String { todo() }
     fn to_lowercase(self) -> String { todo() }

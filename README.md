@@ -32,6 +32,7 @@ Ofan is in design and early implementation. The language is specified in [*The O
 - [x] Lexer and parser: every valid example parses, and every syntax error gives the error of the reference
 - [ ] Names and types
 - [ ] Region inference and borrow checking
+- [ ] `ofan run`: an interpreter, for programs of one file
 - [ ] Code generation
 
 Nothing here is ready for real programs yet.
@@ -53,7 +54,10 @@ See [docs/PHILOSOPHY.md](docs/PHILOSOPHY.md).
 cargo build
 cargo test
 cargo run -- check path/to/file.ofan
+cargo run -- run path/to/file.ofan
 ```
+
+`ofan run` executes a program directly, without producing a binary. It covers part of the language: functions, structs, enums, `match`, traits, generics and printing. A program that needs something it does not support yet, such as closures or `dyn`, does not start, and the message names what is missing and where.
 
 Requires a stable Rust toolchain.
 

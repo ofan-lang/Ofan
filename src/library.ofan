@@ -71,13 +71,13 @@ impl str {
 }
 
 impl Display on String { fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str(&self) } }
-impl Debug on String { fn fmt(self, f: &mut std::fmt::Formatter) { todo() } }
-impl Equal on String { fn equal(self, other: &String) -> bool { todo() } }
-impl Compare on String { fn compare(self, other: &String) -> Option<Ordering> { todo() } }
+impl Debug on String { fn fmt(self, f: &mut std::fmt::Formatter) { f.write(f"{self.as_str():?}"); } }
+impl Equal on String { fn equal(self, other: &String) -> bool { self.as_str() == other.as_str() } }
+impl Compare on String { fn compare(self, other: &String) -> Option<Ordering> { Some(self.cmp(other)) } }
 impl Ord on String { fn cmp(self, other: &String) -> Ordering { todo() } }
-impl Clone on String { fn clone(self) -> String { todo() } }
+impl Clone on String { fn clone(self) -> String { self.as_str().to_string() } }
 impl Default on String { fn default() -> String { String::new() } }
-impl From<&str> on String { fn from(value: &str) -> String { todo() } }
+impl From<&str> on String { fn from(value: &str) -> String { value.to_string() } }
 
 impl std::ops::Add<str> on String with Output = String {
     fn add(self, rhs: &str) -> String {
@@ -241,6 +241,16 @@ mod mem {
     fn forget<T>(x: T) { todo() }
     fn replace<T>(place: &mut T, value: T) -> T { todo() }
     fn swap<T>(a: &mut T, b: &mut T) { todo() }
+    fn take<T needs Default>(place: &mut T) -> T { replace(place, T::default()) }
+}
+
+mod io {
+    fn write_out(text: String) { todo() }
+    fn write_err(text: String) { todo() }
+}
+
+mod panic {
+    fn fail(message: String) -> never { todo() }
 }
 
 mod process {

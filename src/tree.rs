@@ -18,7 +18,7 @@ pub type CallId = usize;
 
 #[derive(Debug, Clone)]
 pub struct Body {
-    pub params: Vec<Pat>,
+    pub params: Vec<(Pat, TyId)>,
     pub locals: Vec<Local>,
     pub types: Vec<Ty>,
     /// For each type, whether it is Copy.
@@ -109,6 +109,8 @@ pub enum Kind {
         /// The iterator, and the function that gives its next value.
         iter: Box<Expr>,
         next: CallId,
+        /// The type of a value of the iterator.
+        item: TyId,
         body: Box<Expr>,
     },
     Return(Option<Box<Expr>>),

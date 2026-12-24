@@ -1,0 +1,298 @@
+//! Runs the valid examples of *The Ofan Reference*.
+//!
+//! An example that `ofan run` supports ends as its header says: `# compiles` ends without
+//! a failure, and `# panics` ends with one. When comments after the code show the output,
+//! the output is the same.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ofan::run::{Ended, run};
+
+fn cases() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
+    let parts = fs::read_dir(&root).expect("the suite exists");
+    let mut out: Vec<PathBuf> = parts
+        .map(|p| p.unwrap().path())
+        .filter(|p| p.is_dir())
+        .flat_map(|p| fs::read_dir(p).unwrap().map(|f| f.unwrap().path()))
+        .filter(|f| !f.to_string_lossy().contains("_fragment"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The comments after the last line of code, which show what the program prints.
+fn shown(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text
+        .lines()
+        .rev()
+        .take_while(|l| l.starts_with("# "))
+        // A note after the output is in parentheses.
+        .map(|l| l[2..].split("  (").next().unwrap_or(l).trim_end())
+        .collect();
+    lines.reverse();
+    lines
+}
+
+fn execute(source: &str) -> (Ended, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ended = run(source, &mut out, &mut err);
+    let text = |v| String::from_utf8(v).expect("the output is text");
+    (ended, text(out), text(err))
+}
+
+#[test]
+fn the_examples_run() {
+    let (mut passed, mut unsupported, mut compared) = (0, 0, 0);
+    let mut wrong = Vec::new();
+    for f in cases() {
+        let text = fs::read_to_string(&f).unwrap();
+        let fails = text.starts_with("# panics");
+        if !(fails || text.starts_with("# compiles")) || !text.contains("fn main(") {
+            continue;
+        }
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let (ended, out, err) = execute(&text);
+        match &ended {
+            Ended::Unsupported(..) => {
+                unsupported += 1;
+                continue;
+            }
+            Ended::Failed(..) if fails => {}
+            Ended::Exit(_) if !fails => {}
+            _ => {
+                wrong.push(format!("{name}: {ended:?}"));
+                continue;
+            }
+        }
+        passed += 1;
+        let want = shown(&text);
+        if !want.is_empty() {
+            compared += 1;
+            let found: Vec<&str> = out.lines().chain(err.lines()).collect();
+            if found != want {
+                wrong.push(format!("{name}: printed {found:#?}, not {want:#?}"));
+            }
+        }
+    }
+    println!("run: {passed} examples ran, {compared} compared, {unsupported} not supported yet");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The output of a program that ends well.
+#[track_caller]
+fn prints(source: &str, want: &str) {
+    let (ended, out, err) = execute(source);
+    assert_eq!((ended, err.as_str()), (Ended::Exit(0), ""), "{out}");
+    assert_eq!(out.trim_end(), want.trim_end());
+}
+
+/// The message of the failure that ends the body of a `main`, and its line and column.
+#[track_caller]
+fn fails(body: &str, want: &str) {
+    let source = format!("fn main() {{\n{body}\n}}");
+    match execute(&source).0 {
+        Ended::Failed(span, message) => {
+            let (line, col) = ofan::diag::line_col(&source, span.lo);
+            assert_eq!(format!("{message} at {line}:{col}"), want);
+        }
+        ended => panic!("{ended:?}"),
+    }
+}
+
+#[test]
+fn structs_enums_and_methods() {
+    prints(
+        r#"
+enum Shape { Circle { r: f64 }, Square(f64), Empty }
+derive Debug on Shape;
+
+impl Shape {
+    fn area(self) -> f64 {
+        match self {
+            Shape::Circle { r } => 3.0 * r * r,
+            Shape::Square(s) if s > 100.0 => 0.0,
+            Shape::Square(s) => s * s,
+            Shape::Empty => 0.0,
+        }
+    }
+}
+
+struct Total { sum: f64, count: usize }
+
+impl Total {
+    fn add(mut self, s: &Shape) { self.sum += s.area(); self.count += 1; }
+}
+
+fn main() {
+    let shapes = [Shape::Circle { r = 1.0 }, Shape::Square(2.5), Shape::Empty];
+    let mut t = Total { sum = 0.0, count = 0 };
+    for s in &shapes { t.add(s); }
+    print(f"{t.count} shapes, {t.sum:.1}");
+    print(f"{shapes:?}");
+}
+"#,
+        "3 shapes, 9.2\n[Shape::Circle { r = 1.0 }, Shape::Square(2.5), Shape::Empty]",
+    );
+}
+
+#[test]
+fn generic_functions_and_traits() {
+    prints(
+        r#"
+trait Named {
+    fn name(self) -> String;
+    fn greet(self) -> String { f"hello, {self.name()}".to_string() }
+}
+struct Dog {}
+struct Person { name: String }
+impl Named on Dog { fn name(self) -> String { "dog".to_string() } }
+impl Named on Person {
+    fn name(self) -> String { self.name.clone() }
+    fn greet(self) -> String { f"dear {self.name}".to_string() }
+}
+fn show<T needs Named>(x: &T) { print(x.greet()); }
+fn largest<T needs Compare + Copy>(v: &[T]) -> T {
+    let mut best = v[0];
+    for x in v { if x > best { best = *x; } }
+    best
+}
+fn main() {
+    show(&Dog {});
+    show(&Person { name = String::from("Ana") });
+    print(largest(&[3, 9, 2]));
+    print(largest(&['a', 'z', 'c']));
+}
+"#,
+        "hello, dog\ndear Ana\n9\nz",
+    );
+}
+
+#[test]
+fn a_value_is_dropped_once_on_every_way_out() {
+    prints(
+        r#"
+struct Noisy { name: String }
+impl Drop on Noisy { fn drop(mut self) { print(f"drop {self.name}"); } }
+fn make(n: &str) -> Noisy { Noisy { name = String::from(n) } }
+fn give(b: bool) -> Option<i32> { if b { Some(1) } else { None } }
+fn early() -> Option<i32> {
+    let a = make("a");
+    let x = give(false)?;
+    let b = make("b");
+    Some(x)
+}
+fn two(a: Noisy, n: i32) {}
+fn argument() -> Option<i32> { two(make("argument"), give(false)?); Some(1) }
+struct Pair { first: Noisy, second: Noisy }
+fn main() {
+    let _ = early();
+    let _ = argument();
+    for i in 0..3 { let n = make("loop"); if i == 1 { break; } }
+    let p = Pair { first = make("first"), second = make("second") };
+    let moved = p.first;
+    let mut v = Vec::new();
+    v.push(make("v0"));
+    v.push(make("v1"));
+    v.push(make("v2"));
+    let taken = v.remove(1);
+    v.truncate(1);
+    let o = Some(make("some"));
+    if let Some(n) = o { print(n.name.len()); }
+    print("end");
+}
+"#,
+        "drop a\ndrop argument\ndrop loop\ndrop loop\ndrop v2\n4\nend\n\
+         drop some\ndrop v1\ndrop v0\ndrop first\ndrop second",
+    );
+}
+
+#[test]
+fn the_options_of_a_hole() {
+    prints(
+        r#"
+fn main() {
+    let (n, x, s) = (42, 3.14159, "Ana");
+    print(f"[{n:>5}] [{n:<5}] [{n:^5}] [{n:05}] [{n:+}] [{n:x}] [{n:b}]");
+    print(f"[{x:.2}] [{x:8.1}] [{x:e}] [{s:>5}] [{s:*^7}] [{s:.2}] [{s:?}]");
+    print(f"{1.0} {0.1 + 0.2} {1.0 / 0.0} {-7 / 2} {-7 % 2}");
+    let small: i8 = -1;
+    print(f"{small:x}");
+}
+"#,
+        "[   42] [42   ] [ 42  ] [00042] [+42] [2a] [101010]\n\
+         [3.14] [     3.1] [3.14159e0] [  Ana] [**Ana**] [An] [\"Ana\"]\n\
+         1.0 0.30000000000000004 inf -3 -1\nff",
+    );
+}
+
+#[test]
+fn failures_say_what_and_where() {
+    fails(
+        "let v = [1, 2]; let mut i = 1; i += 1;\nv[i];",
+        "index 2 is out of range: the length is 2 at 3:1",
+    );
+    fails(
+        "let a: u8 = 200;\nlet b = a + a;",
+        "`200 + 200` does not fit `u8` at 3:9",
+    );
+    fails(
+        "let z = 0;\nlet b = 1 / z;",
+        "`1 / 0`: the divisor is zero at 3:9",
+    );
+    // A failure in the library is reported where the program calls it.
+    fails(
+        "let n: Option<i32> = None;\nn.unwrap();",
+        "`unwrap` on `None` at 3:1",
+    );
+    fails(
+        "assert_eq(1 + 1, 3);",
+        "assertion failed: left == right\nleft: 2\nright: 3 at 2:1",
+    );
+    fails("let mut n = 1;\npanic(f\"n is {n}\");", "n is 1 at 3:1");
+}
+
+#[test]
+fn endless_recursion_is_a_failure() {
+    let (ended, out, _) =
+        execute("fn f(n: u64) -> u64 { f(n + 1) + 1 }\nfn main() { print(1); f(0); }");
+    assert!(matches!(ended, Ended::Failed(_, m) if m == "stack overflow"));
+    assert_eq!(out, "1\n");
+}
+
+#[test]
+fn a_program_ends_with_its_code() {
+    let main = |body: &str| {
+        let source = format!("fn main() -> Checked<void, String> {{ {body} }}");
+        let (ended, _, err) = execute(&source);
+        (ended, err)
+    };
+    assert_eq!(main("Ok(void)"), (Ended::Exit(0), String::new()));
+    let bad = main("Err(String::from(\"bad\"))");
+    assert_eq!(bad, (Ended::Exit(1), "error: \"bad\"\n".to_string()));
+    assert_eq!(main("std::process::exit(7)").0, Ended::Exit(7));
+}
+
+#[test]
+fn nothing_runs_before_everything_is_supported() {
+    let (ended, out, _) = execute("fn main() { print(1); let f = fn(x) x + 1; }");
+    assert!(matches!(ended, Ended::Unsupported(_, what) if what == "closures"));
+    assert_eq!(out, "");
+}
+
+#[test]
+fn a_wrong_program_does_not_run() {
+    let (ended, out, _) = execute("fn main() { print(1); let x: i32 = \"a\"; }");
+    assert!(matches!(ended, Ended::Rejected(d) if d.len() == 1));
+    assert_eq!(out, "");
+}
+
+#[test]
+fn a_use_that_the_checker_missed_stops_the_program() {
+    // The checker does not follow what a stored format literal borrows yet.
+    let source = "fn main() { let s = String::from(\"a\"); let f = f\"{s}\"; drop(s); print(f); }";
+    let (ended, out, _) = execute(source);
+    assert!(matches!(ended, Ended::Gap(..)), "{ended:?}");
+    assert_eq!(out, "");
+}
