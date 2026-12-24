@@ -33,6 +33,10 @@ impl Machine<'_, '_> {
             }
             Op::Clone => self.clone_of(&args[0], ty, span)?,
             Op::Default => self.default_of(ty, span)?,
+            Op::Hash => {
+                self.hash(&args[0], ty, &args[1], span)?;
+                Value::Void
+            }
         })
     }
 
@@ -351,6 +355,65 @@ impl Machine<'_, '_> {
             },
             _ => Walk::Order(scalar_order(x, y)),
         })
+    }
+
+    /// Feeds the value behind a reference to the hasher of the library.
+    pub fn hash(&mut self, v: &Value, ty: TypeId, state: &Value, span: Span) -> Eval<()> {
+        let target = &self.code.ops[&(Op::Hash, ty, ty)];
+        if !matches!(target, Target::Built(..)) {
+            self.call(target, vec![v.clone(), state.clone()], span)?;
+            return Ok(());
+        }
+        let info = &self.code.types[ty];
+        let x = self.behind_ref(v, span)?;
+        let (first, parts, len) = match (&info.ty, x) {
+            (Ty::Ref(..), to) => {
+                let to = to.clone();
+                return self.hash(&to, info.parts[0][0], state, span);
+            }
+            // The length ends the text, so that two texts in a row have one reading.
+            (Ty::Str, _) | (_, Value::Owned(_)) => {
+                let s = self.text(v, span)?.to_string();
+                self.mix(state, s.as_bytes(), span)?;
+                (s.len() as i128, None, 0)
+            }
+            (_, Value::Int(n)) => (*n, None, 0),
+            (_, Value::Bool(b)) => (i128::from(*b), None, 0),
+            (_, Value::Char(c)) => (i128::from(u32::from(*c)), None, 0),
+            (_, Value::Boxed(_)) => {
+                return self.hash(&self.inner(v, 0), info.parts[0][0], state, span);
+            }
+            (_, Value::Data(variant, items)) => {
+                let listed = matches!(info.ty, Ty::Tuple(_) | Ty::Adt(..));
+                let types = listed.then(|| info.parts[*variant as usize].clone());
+                (i128::from(*variant), types, items.len())
+            }
+            (_, Value::Vec(_) | Value::Slice(_)) => {
+                let len = self.count(v, span)?;
+                (len as i128, None, len)
+            }
+            _ => (0, None, 0),
+        };
+        self.mix(state, &first.to_le_bytes(), span)?;
+        for i in 0..len {
+            let ty = parts.as_ref().map_or_else(|| info.parts[0][0], |p| p[i]);
+            self.hash(&self.inner(v, i), ty, state, span)?;
+        }
+        Ok(())
+    }
+
+    /// Adds bytes to the state of the hasher of the library (FNV-1a).
+    pub fn mix(&mut self, state: &Value, bytes: &[u8], span: Span) -> Eval<()> {
+        let Value::Ref(p) = state else {
+            unreachable!("a hasher")
+        };
+        let state = self.get_mut(&p.part(0), span)?;
+        let mut n = state.int() as u64;
+        for b in bytes {
+            n = (n ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        *state = Value::Int(i128::from(n));
+        Ok(())
     }
 
     // ---- copies ----

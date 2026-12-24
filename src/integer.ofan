@@ -17,3 +17,20 @@ impl Integer {
 impl Parse on Integer with Error = ParseIntError {
     fn parse(text: &str) -> Checked<Integer, ParseIntError> { todo() }
 }
+
+impl Sum on Integer with Output = Integer {
+    fn sum<I needs Iterator with Item = Integer>(items: I) -> Integer {
+        let mut items = items;
+        let mut total: Integer = 0;
+        while let Some(x) = items.next() { total += x; }
+        total
+    }
+}
+impl Sum on &Integer with Output = Integer {
+    fn sum<I needs Iterator with Item = &Integer>(items: I) -> Integer {
+        let mut items = items;
+        let mut total: Integer = 0;
+        while let Some(x) = items.next() { total += *x; }
+        total
+    }
+}

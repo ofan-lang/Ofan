@@ -1,17 +1,43 @@
-# The methods of `f32` and `f64`. `Float` stands for each of them.
+# The methods of `f32` and `f64`. `Number` stands for each of them.
 
-impl Float {
-    fn abs(self) -> Float { todo() }
-    fn sqrt(self) -> Float { todo() }
-    fn floor(self) -> Float { todo() }
-    fn ceil(self) -> Float { todo() }
-    fn round(self) -> Float { todo() }
-    fn fmod(self, other: Float) -> Float { todo() }
-    fn mul_add(self, by: Float, plus: Float) -> Float { todo() }
-    fn max(self, other: Float) -> Float { todo() }
-    fn min(self, other: Float) -> Float { todo() }
+impl Number {
+    fn abs(self) -> Number { todo() }
+    fn sqrt(self) -> Number { todo() }
+    fn floor(self) -> Number { todo() }
+    fn ceil(self) -> Number { todo() }
+    fn round(self) -> Number { todo() }
+    fn trunc(self) -> Number { todo() }
+    fn powi(self, n: i32) -> Number { todo() }
+    fn powf(self, n: Number) -> Number { todo() }
+    fn exp(self) -> Number { todo() }
+    fn ln(self) -> Number { todo() }
+    fn log10(self) -> Number { todo() }
+    fn sin(self) -> Number { todo() }
+    fn cos(self) -> Number { todo() }
+    fn tan(self) -> Number { todo() }
+    fn fmod(self, other: Number) -> Number { todo() }
+    fn mul_add(self, by: Number, plus: Number) -> Number { todo() }
+    fn max(self, other: Number) -> Number { todo() }
+    fn min(self, other: Number) -> Number { todo() }
 }
 
-impl Parse on Float with Error = ParseFloatError {
-    fn parse(text: &str) -> Checked<Float, ParseFloatError> { todo() }
+impl Parse on Number with Error = ParseFloatError {
+    fn parse(text: &str) -> Checked<Number, ParseFloatError> { todo() }
+}
+
+impl Sum on Number with Output = Number {
+    fn sum<I needs Iterator with Item = Number>(items: I) -> Number {
+        let mut items = items;
+        let mut total: Number = 0.0;
+        while let Some(x) = items.next() { total += x; }
+        total
+    }
+}
+impl Sum on &Number with Output = Number {
+    fn sum<I needs Iterator with Item = &Number>(items: I) -> Number {
+        let mut items = items;
+        let mut total: Number = 0.0;
+        while let Some(x) = items.next() { total += *x; }
+        total
+    }
 }

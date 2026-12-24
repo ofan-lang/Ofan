@@ -44,9 +44,10 @@ pub enum Op {
     Ord,
     Clone,
     Default,
+    Hash,
 }
 
-const OPS: [(&str, Op); 7] = [
+const OPS: [(&str, Op); 8] = [
     ("Display", Op::Display),
     ("Debug", Op::Debug),
     ("Equal", Op::Equal),
@@ -54,6 +55,7 @@ const OPS: [(&str, Op); 7] = [
     ("Ord", Op::Ord),
     ("Clone", Op::Clone),
     ("Default", Op::Default),
+    ("Hash", Op::Hash),
 ];
 
 /// What a call reaches.
@@ -144,9 +146,15 @@ impl<'a> Code<'a> {
     pub fn main_error(&self, e: TypeId) -> Op {
         let error = self.program.lang_trait("Error");
         match self.program.implements(&self.types[e].ty, error, &[], &[]) {
-            Some(_) => Op::Display,
-            None => Op::Debug,
+            // An `AnyError` shows its causes too, in lines of their own.
+            Some(_) if !self.is_any_error(e) => Op::Display,
+            _ => Op::Debug,
         }
+    }
+
+    fn is_any_error(&self, e: TypeId) -> bool {
+        let adts = &self.program.adts;
+        matches!(self.types[e].ty, Ty::Adt(id, _) if adts[id].library && adts[id].name == "AnyError")
     }
 
     // ---- types ----
@@ -359,6 +367,9 @@ impl<'a> Code<'a> {
             Some(Found::Builtin) if self.program.fns[f].decl.body.is_none() => {
                 match OPS.iter().find(|(n, _)| *n == decl.name) {
                     Some((_, op)) => {
+                        if *op == Op::Hash && args[own] != self.hasher(span)? {
+                            return unsupported(span, "a hasher that the program defines");
+                        }
                         self.need(*op, args[0], args[0], span)?;
                         Ok(Target::Built(*op, args[0]))
                     }
@@ -396,6 +407,15 @@ impl<'a> Code<'a> {
         Ok(Target::Native(native, args.into()))
     }
 
+    /// The hasher of the library, the one that built-in impls of `Hash` write to.
+    fn hasher(&mut self, span: Span) -> Res<TypeId> {
+        let adts = &self.program.adts;
+        let id = adts
+            .iter()
+            .position(|a| a.library && a.name == "DefaultHasher");
+        self.ty(&Ty::Adt(id.expect("the library has it"), Rc::new([])), span)
+    }
+
     /// Finds what gives a library trait to a type, and to its parts.
     fn need(&mut self, op: Op, a: TypeId, b: TypeId, span: Span) -> Res<()> {
         if self.ops.contains_key(&(op, a, b)) {
@@ -412,7 +432,10 @@ impl<'a> Code<'a> {
         let args = if a == b { &[][..] } else { &args[..] };
         match self.program.implements(&ty, tr, args, &[]) {
             Some(Found::Impl(id, binds)) => {
-                let binds = self.all(&binds, span)?;
+                let mut binds = self.all(&binds, span)?;
+                if op == Op::Hash {
+                    binds.push(self.hasher(span)?);
+                }
                 let f = self.program.impls[id].fns.values().next();
                 let Some(&f) = f else {
                     return unsupported(span, format!("an impl of `{name}` without its method"));

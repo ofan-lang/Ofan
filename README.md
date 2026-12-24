@@ -59,6 +59,8 @@ cargo run -- run path/to/file.ofan
 
 `ofan run` executes a program directly, without producing a binary. It covers part of the language: functions, structs, enums, `match`, traits, generics and printing. A program that needs something it does not support yet, such as closures or `dyn`, does not start, and the message names what is missing and where.
 
+The library has what a first program needs: `String` and `&str`, `Vec`, `HashMap`, `Option`, `Checked`, `AnyError`, the iterators that take no closure, `std::io::read_line` and `std::io::read_all`. Most of it is written in Ofan, in `src/library.ofan` and `src/prelude.ofan`.
+
 Requires a stable Rust toolchain.
 
 ## Editor support

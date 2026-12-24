@@ -251,6 +251,8 @@ fn element(ty: &Ty) -> Option<Ty> {
     match ty {
         Ty::Array(t) | Ty::Slice(t) => Some((**t).clone()),
         Ty::Adt { name, args, .. } if name == "Vec" => Some(args[0].clone()),
+        // `map[key]` is a value of the map.
+        Ty::Adt { name, args, .. } if name == "HashMap" => Some(args[1].clone()),
         _ => None,
     }
 }

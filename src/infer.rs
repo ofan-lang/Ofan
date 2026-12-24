@@ -18,6 +18,10 @@ use crate::types::SelfMode;
 
 /// Types the body of a function.
 pub fn type_fn(p: &Program, text: &str, id: FnId) -> Res<Body> {
+    p.within(p.fns[id].library, || type_body(p, text, id))
+}
+
+fn type_body(p: &Program, text: &str, id: FnId) -> Res<Body> {
     let f = &p.fns[id];
     let sig = f.sig.clone()?;
     let Some(block) = &f.decl.body else {
@@ -72,6 +76,10 @@ pub fn check_bodies(p: &Program, text: &str) -> Vec<Stop> {
 /// Types the value of a constant.
 pub fn type_const(p: &Program, text: &str, id: ConstId) -> Res<Body> {
     let k = &p.consts[id];
+    p.within(k.library, || type_value(p, text, k))
+}
+
+fn type_value(p: &Program, text: &str, k: &Const) -> Res<Body> {
     let mut c = Infer::new(p, text, Scope::default(), Vec::new(), Ty::Void);
     let value = match k.ty.clone()? {
         Some(t) => c.check(&k.value, &t)?,
@@ -141,6 +149,10 @@ struct Infer<'a> {
     bindings: Vec<Binding>,
     /// Literals that took their default type as the receiver of a method.
     defaulted: Vec<Span>,
+    /// The entries that `map[key]` reads.
+    entries: Vec<Span>,
+    /// The first write to one of them.
+    written: Option<Stop>,
     /// Open types that the argument of a call fixed, with the name of its function.
     fixed: HashMap<u32, String>,
     /// Type arguments that must be known at the end, with what has them.
@@ -185,6 +197,8 @@ impl<'a> Infer<'a> {
             uses: Vec::new(),
             bindings: Vec::new(),
             defaulted: Vec::new(),
+            entries: Vec::new(),
+            written: None,
             fixed: HashMap::new(),
             args: Vec::new(),
         }
@@ -242,6 +256,28 @@ impl<'a> Infer<'a> {
             }
             _ => t,
         })
+    }
+
+    /// The type of a call. An associated type of a literal type needs the type, so the
+    /// literal takes its default type (4.1).
+    fn settled(&mut self, t: Ty) -> Ty {
+        let mut open = Vec::new();
+        self.deep(&t).any(&mut |t| {
+            if let Ty::Proj(of, _) = t
+                && let Ty::Var(v) = **of
+            {
+                open.push(v as usize);
+            }
+            false
+        });
+        for v in open {
+            self.vars[v] = match self.vars[v] {
+                Var::Int => Var::Is(Ty::Int(IntTy::I32)),
+                Var::Float => Var::Is(Ty::F64),
+                _ => continue,
+            };
+        }
+        t
     }
 
     /// The type as a message writes it. An open literal shows its default type.
@@ -596,8 +632,21 @@ impl<'a> Infer<'a> {
                 }
             }
             ExprKind::Index(base, index) => {
-                let base = self.place(base)?;
-                self.index(base, index, e.span)
+                let on = self.place(base)?;
+                let t = self.known(&on)?;
+                if !self.is_lang(t.peeled(), "HashMap") {
+                    return self.index(on, index, e.span);
+                }
+                // A map reads through its trait `Index`.
+                let name = Ident {
+                    name: "at".to_string(),
+                    span: e.span,
+                };
+                let found =
+                    self.method_on(on, base, &name, None, std::slice::from_ref(index), e.span)?;
+                let t = self.known(&found)?;
+                self.entries.push(e.span);
+                Ok(self.behind(found, &t).expect("`at` gives a reference"))
             }
             ExprKind::Unary(UnOp::Deref, inner) => {
                 let inner = self.place(inner)?;
@@ -1290,7 +1339,27 @@ impl<'a> Infer<'a> {
         Ok(self.expr(Kind::Format(out), Ty::Format, span))
     }
 
+    /// Notes a write to a place. An entry that `map[key]` gives is only read.
+    fn write(&mut self, place: &Expr) {
+        match &place.kind {
+            Kind::Field(base, _) | Kind::Index(base, _) => self.write(base),
+            Kind::Deref(e) if self.entries.contains(&e.span) && self.written.is_none() => {
+                let at = self.src(e.span);
+                let (map, key) = at.trim_end_matches(']').split_once('[').unwrap_or((at, ""));
+                let msg = "`map[key]` only reads an entry";
+                let help = format!(
+                    "`{map}.insert(...)` writes one, and `{map}.get_mut({key})` changes one that is there"
+                );
+                self.written = error::<()>(place.span, msg, help).err();
+            }
+            _ => {}
+        }
+    }
+
     fn borrow(&mut self, e: Expr, mutable: bool) -> Expr {
+        if mutable {
+            self.write(&e);
+        }
         let (ty, span) = (self.of(&e), e.span);
         self.expr(Kind::Borrow(Box::new(e)), Ty::reference(mutable, ty), span)
     }
@@ -1663,6 +1732,7 @@ impl<'a> Infer<'a> {
         if !is_place(&place) {
             return error(a.span, "only a place can be assigned", "");
         }
+        self.write(&place);
         let ty = self.of(&place);
         let Some(op) = op else {
             let value = self.check(b, &ty)?;
@@ -1989,11 +2059,15 @@ impl<'a> Infer<'a> {
                     let arg = std::slice::from_ref(&from);
                     if self.p.implements(&to, tr, arg, &self.env).is_none() {
                         let (a, b) = (self.show(&to), self.show(&from));
-                        return error(
-                            span,
-                            format!("`{a}` does not implement `From<{b}>`"),
-                            format!("write `impl From<{b}> on {a} {{ ... }}`"),
-                        );
+                        let help = if self.is_lang(&to, "AnyError") {
+                            format!(
+                                "write `impl std::error::Error on {b} {{}}`, which needs `Debug` and `Display`"
+                            )
+                        } else {
+                            format!("write `impl From<{b}> on {a} {{ ... }}`")
+                        };
+                        let msg = format!("`{a}` does not implement `From<{b}>`");
+                        return error(span, msg, help);
                     }
                     let f = self.p.traits[tr].fns["from"];
                     let ids = vec![self.ty(to), self.ty(from)];
@@ -2137,7 +2211,7 @@ impl<'a> Infer<'a> {
         for n in &sig.needs {
             self.needs.push((n.subst(&t.args), span));
         }
-        let ret = sig.ret.subst(&t.args);
+        let ret = self.settled(sig.ret.subst(&t.args));
         let mut ids = Vec::new();
         for a in &t.args {
             let id = self.ty(a.clone());
@@ -2421,7 +2495,20 @@ impl<'a> Infer<'a> {
         args: &[Ast],
         span: Span,
     ) -> Res<Expr> {
-        let mut x = self.place(receiver)?;
+        let x = self.place(receiver)?;
+        self.method_on(x, receiver, name, written, args, span)
+    }
+
+    /// A method call whose receiver is typed already.
+    fn method_on(
+        &mut self,
+        mut x: Expr,
+        receiver: &Ast,
+        name: &Ident,
+        written: Option<&[ast::GenericArg]>,
+        args: &[Ast],
+        span: Span,
+    ) -> Res<Expr> {
         let mut t = self.known(&x)?;
         if name.name == "unwrap_or" && self.is_lang(&t, "Checked") {
             let list: Vec<&str> = args.iter().map(|a| self.src(a.span)).collect();
@@ -2797,6 +2884,9 @@ impl<'a> Infer<'a> {
     // ---- the end of the body ----
 
     fn finish(mut self, params: Vec<(Pat, TyId)>, value: Expr) -> Res<Body> {
+        if let Some(e) = self.written.take() {
+            return Err(e);
+        }
         for l in &self.literals {
             let fits = match self.closed(&l.ty) {
                 Ty::Int(i) => i.holds(l.value),
@@ -2838,6 +2928,11 @@ impl<'a> Infer<'a> {
             }
             let trait_ = &self.p.traits[need.trait_].name;
             let shown = self.p.show(&ty);
+            if trait_ == "KeyForm" {
+                let key = self.p.show(&args[0]);
+                let msg = format!("a map with `{key}` keys is searched with a `&{key}`");
+                return error(span, msg, "write `&` before the key");
+            }
             // A library trait may lack an impl for a type of the library.
             if let Ty::Adt(id, _) = &ty
                 && self.p.adts[*id].library

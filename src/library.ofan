@@ -9,7 +9,7 @@ trait Sized {}
 trait Drop { fn drop(mut self); }
 trait Clone { fn clone(self) -> Self; }
 trait Default { fn default() -> Self; }
-trait Hash {}
+trait Hash { fn hash<H needs std::hash::Hasher>(self, state: &mut H); }
 
 trait Display { fn fmt(self, f: &mut std::fmt::Formatter); }
 trait Debug { fn fmt(self, f: &mut std::fmt::Formatter); }
@@ -32,12 +32,14 @@ copy struct NotAChar { unit: void }
 copy struct NoVariant<D> { value: D }
 copy struct ParseIntError { unit: void }
 copy struct ParseFloatError { unit: void }
+copy struct ParseBoolError { unit: void }
 derive Equal, Clone, Debug on Overflow;
 derive Equal, Clone, Debug on OutOfRange;
 derive Equal, Clone, Debug on NotAChar;
 derive Equal, Clone, Debug on NoVariant<D>;
 derive Equal, Clone, Debug on ParseIntError;
 derive Equal, Clone, Debug on ParseFloatError;
+derive Equal, Clone, Debug on ParseBoolError;
 impl Display on Overflow {
     fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("the result does not fit") }
 }
@@ -61,13 +63,128 @@ impl TryFrom<u32> on char with Error = NotAChar {
     fn try_from(value: u32) -> Checked<char, NotAChar> { todo() }
 }
 
+impl Display on ParseBoolError {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("not `true` or `false`") }
+}
+impl std::error::Error on Overflow {}
+impl std::error::Error on OutOfRange {}
+impl std::error::Error on NotAChar {}
+impl std::error::Error on ParseIntError {}
+impl std::error::Error on ParseFloatError {}
+impl std::error::Error on ParseBoolError {}
+
+# An error of any type, kept as its text and the texts of its causes.
+move struct AnyError { text: String, causes: Vec<String> }
+impl AnyError {
+    fn msg<M needs Display>(message: M) -> AnyError {
+        AnyError { text = message.to_string(), causes = Vec::new() }
+    }
+    fn context<M needs Display>(move self, message: M) -> AnyError {
+        let mut causes = Vec::new();
+        causes.push(self.text.clone());
+        causes.extend_from_slice(&self.causes);
+        AnyError { text = message.to_string(), causes }
+    }
+}
+impl<E needs std::error::Error> From<E> on AnyError {
+    fn from(value: E) -> AnyError {
+        AnyError { text = value.to_string(), causes = value.causes() }
+    }
+}
+impl Display on AnyError {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str(&self.text) }
+}
+impl Debug on AnyError {
+    fn fmt(self, f: &mut std::fmt::Formatter) {
+        f.write_str(&self.text);
+        for c in self.causes.iter() { f.write(f"\ncaused by: {c}"); }
+    }
+}
+impl std::error::Error on AnyError { fn causes(self) -> Vec<String> { self.causes.clone() } }
+impl<T, E> Checked<T, E> {
+    fn context<E needs std::error::Error, M needs Display>(move self, message: M) -> Checked<T, AnyError> {
+        match self { Ok(v) => Ok(v), Err(e) => Err(AnyError::from(e).context(message)) }
+    }
+}
+
 # ---- text ----
+
+# What `split` and the searches take: a character or a text.
+trait Pattern { fn pattern(self) -> String; }
+impl Pattern on char { fn pattern(self) -> String { self.to_string() } }
+impl Pattern on &str { fn pattern(self) -> String { self.to_string() } }
 
 impl str {
     fn parse<T needs Parse>(self) -> Checked<T, T::Error> { T::parse(&self) }
-    fn starts_with(self, prefix: &str) -> bool { todo() }
-    fn ends_with(self, suffix: &str) -> bool { todo() }
-    fn contains(self, part: &str) -> bool { todo() }
+    fn starts_with<P needs Pattern>(self, p: P) -> bool { self.starts(&p.pattern()) }
+    fn ends_with<P needs Pattern>(self, p: P) -> bool { self.ends(&p.pattern()) }
+    fn contains<P needs Pattern>(self, p: P) -> bool { self.position(&p.pattern()).is_some() }
+    fn find<P needs Pattern>(self, p: P) -> Option<usize> { self.position(&p.pattern()) }
+    fn split<P needs Pattern>(self, p: P) -> IntoIter<&str> { self.pieces(&p.pattern()) }
+    fn replace<P needs Pattern>(self, p: P, new: &str) -> String { self.exchange(&p.pattern(), new) }
+    fn repeat(self, n: usize) -> String {
+        let mut out = String::new();
+        for i in 0..n { out.push_str(&self); }
+        out
+    }
+    fn split_whitespace(self) -> IntoIter<&str> { todo() }
+    fn lines(self) -> IntoIter<&str> { todo() }
+    fn char_indices(self) -> IntoIter<(usize, char)> { todo() }
+    fn bytes(self) -> IntoIter<u8> { todo() }
+
+    fn starts(self, part: &str) -> bool { todo() }
+    fn ends(self, part: &str) -> bool { todo() }
+    fn position(self, part: &str) -> Option<usize> { todo() }
+    fn pieces(self, by: &str) -> IntoIter<&str> { todo() }
+    fn exchange(self, part: &str, new: &str) -> String { todo() }
+}
+
+impl String {
+    fn pop(mut self) -> Option<char> { todo() }
+}
+
+impl char {
+    fn is_ascii(self) -> bool { self <= '\u{7F}' }
+    fn is_ascii_digit(self) -> bool { self >= '0' && self <= '9' }
+    fn is_ascii_uppercase(self) -> bool { self >= 'A' && self <= 'Z' }
+    fn is_ascii_lowercase(self) -> bool { self >= 'a' && self <= 'z' }
+    fn is_ascii_alphabetic(self) -> bool { self.is_ascii_uppercase() || self.is_ascii_lowercase() }
+    fn is_ascii_alphanumeric(self) -> bool { self.is_ascii_alphabetic() || self.is_ascii_digit() }
+    fn is_ascii_punctuation(self) -> bool { self > ' ' && self < '\u{7F}' && !self.is_ascii_alphanumeric() }
+    fn is_ascii_whitespace(self) -> bool { self == ' ' || self == '\t' || self == '\n' || self == '\r' || self == '\u{C}' }
+    fn is_whitespace(self) -> bool { todo() }
+    fn to_ascii_uppercase(self) -> char {
+        if self.is_ascii_lowercase() { ((self as u8) - 32) as char } else { self }
+    }
+    fn to_ascii_lowercase(self) -> char {
+        if self.is_ascii_uppercase() { ((self as u8) + 32) as char } else { self }
+    }
+    fn to_digit(self, radix: u32) -> Option<u32> {
+        let d = if self.is_ascii_digit() { (self as u32) - ('0' as u32) }
+            else if self.is_ascii_alphabetic() { (self.to_ascii_lowercase() as u32) - ('a' as u32) + 10 }
+            else { return None };
+        if d < radix { Some(d) } else { None }
+    }
+    fn from_digit(digit: u32, radix: u32) -> Option<char> {
+        if digit >= radix || radix > 36 { return None; }
+        let first = if digit < 10 { 48 } else { 87 };
+        Some(((first + digit) as u8) as char)
+    }
+}
+
+impl Parse on bool with Error = ParseBoolError {
+    fn parse(text: &str) -> Checked<bool, ParseBoolError> {
+        match text { "true" => Ok(true), "false" => Ok(false), _ => Err(ParseBoolError { unit = void }) }
+    }
+}
+impl Parse on char with Error = NotAChar {
+    fn parse(text: &str) -> Checked<char, NotAChar> {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) { (Some(c), None) => Ok(c), _ => Err(NotAChar { unit = void }) }
+    }
+}
+impl Parse on String with Error = never {
+    fn parse(text: &str) -> Checked<String, never> { Ok(text.to_string()) }
 }
 
 impl Display on String { fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str(&self) } }
@@ -77,6 +194,10 @@ impl Compare on String { fn compare(self, other: &String) -> Option<Ordering> { 
 impl Ord on String { fn cmp(self, other: &String) -> Ordering { todo() } }
 impl Clone on String { fn clone(self) -> String { self.as_str().to_string() } }
 impl Default on String { fn default() -> String { String::new() } }
+impl From<char> on String { fn from(value: char) -> String { value.to_string() } }
+impl<T, N> From<[N of T]> on Vec<T> {
+    fn from(value: [N of T]) -> Vec<T> { value.iterate().collect() }
+}
 impl From<&str> on String { fn from(value: &str) -> String { value.to_string() } }
 
 impl std::ops::Add<str> on String with Output = String {
@@ -118,18 +239,128 @@ impl std::fmt::Formatter {
 impl<T needs Display> Display on Box<T> {
     fn fmt(self, f: &mut std::fmt::Formatter) { Display::fmt(*self, f) }
 }
-derive Debug, Equal, Compare, Ord, Clone on Box<T>;
-derive Debug, Equal, Compare, Ord, Clone on Vec<T>;
-derive Debug, Equal, Compare, Ord, Clone on Option<T>;
-derive Debug, Equal, Compare, Ord, Clone on Checked<T, E>;
+derive Debug, Equal, Compare, Ord, Hash, Clone on Box<T>;
+derive Debug, Equal, Compare, Ord, Hash, Clone on Vec<T>;
+derive Debug, Equal, Compare, Ord, Hash, Clone on Option<T>;
+derive Debug, Equal, Compare, Ord, Hash, Clone on Checked<T, E>;
+derive Hash on String;
 impl<T> Default on Vec<T> { fn default() -> Vec<T> { Vec::new() } }
 impl<T> Default on Option<T> { fn default() -> Option<T> { None } }
+
+
+# ---- maps ----
+
+mod hash {
+    trait Hasher {
+        fn write_bytes(mut self, bytes: &[u8]);
+        fn finish(self) -> u64;
+    }
+    move struct DefaultHasher { state: u64 }
+    fn hasher() -> std::hash::DefaultHasher { todo() }
+    fn mix(state: &mut std::hash::DefaultHasher, bytes: &[u8]) { todo() }
+    fn hash_of<Q needs Hash>(x: &Q) -> usize {
+        let mut state = std::hash::hasher();
+        x.hash(&mut state);
+        state.finish() as usize
+    }
+}
+impl std::hash::Hasher on std::hash::DefaultHasher {
+    fn write_bytes(mut self, bytes: &[u8]) { std::hash::mix(&mut self, bytes) }
+    fn finish(self) -> u64 { self.state }
+}
+
+# The form in which a key is looked for: a `String` with a `&str`.
+trait KeyForm<K> { fn key_form(owner: &K) -> &Self; }
+impl<T> KeyForm<T> on T { fn key_form(owner: &T) -> &T { owner } }
+impl KeyForm<String> on str { fn key_form(owner: &String) -> &str { owner } }
+
+move struct MapIter<r1, K, V> { items: Iter<r1, (K, V)> }
+move struct MapIterMut<r1, K, V> { items: IterMut<r1, (K, V)> }
+move struct Keys<r1, K, V> { items: Iter<r1, (K, V)> }
+move struct Values<r1, K, V> { items: Iter<r1, (K, V)> }
+
+impl<K, V> HashMap<K, V> {
+    fn iter(self) -> MapIter<_, K, V> { MapIter { items = self.entries.iter() } }
+    fn iter_mut(mut self) -> MapIterMut<_, K, V> { MapIterMut { items = self.entries.iter_mut() } }
+    fn keys(self) -> Keys<_, K, V> { Keys { items = self.entries.iter() } }
+    fn values(self) -> Values<_, K, V> { Values { items = self.entries.iter() } }
+}
+impl<r1, K, V> Iterator on MapIter<r1, K, V> with Item = (&r1 K, &r1 V) {
+    fn next(mut self) -> Option<(&r1 K, &r1 V)> {
+        match self.items.next() { Some(e) => Some((&e.0, &e.1)), None => None }
+    }
+}
+impl<r1, K, V> Iterator on MapIterMut<r1, K, V> with Item = (&r1 K, &r1 mut V) {
+    fn next(mut self) -> Option<(&r1 K, &r1 mut V)> {
+        match self.items.next() { Some(e) => Some((&e.0, &mut e.1)), None => None }
+    }
+}
+impl<r1, K, V> Iterator on Keys<r1, K, V> with Item = &r1 K {
+    fn next(mut self) -> Option<&r1 K> { match self.items.next() { Some(e) => Some(&e.0), None => None } }
+}
+impl<r1, K, V> Iterator on Values<r1, K, V> with Item = &r1 V {
+    fn next(mut self) -> Option<&r1 V> { match self.items.next() { Some(e) => Some(&e.1), None => None } }
+}
+impl<K, V> Iterable on HashMap<K, V> with Item = (K, V), Iter = IntoIter<(K, V)> {
+    fn iterate(move self) -> IntoIter<(K, V)> { self.entries.iterate() }
+}
+impl<r1, K, V> Iterable on &r1 HashMap<K, V> with Item = (&r1 K, &r1 V), Iter = MapIter<r1, K, V> {
+    fn iterate(move self) -> MapIter<r1, K, V> { self.iter() }
+}
+impl<r1, K, V> Iterable on &r1 mut HashMap<K, V> with Item = (&r1 K, &r1 mut V), Iter = MapIterMut<r1, K, V> {
+    fn iterate(move self) -> MapIterMut<r1, K, V> { self.iter_mut() }
+}
+impl<K needs Debug, V needs Debug> Debug on HashMap<K, V> {
+    fn fmt(self, f: &mut std::fmt::Formatter) {
+        f.write_char('{');
+        for (i, (k, v)) in self.iter().enumerate() {
+            if i > 0 { f.write_str(", "); }
+            f.write(f"{k:?}: {v:?}");
+        }
+        f.write_char('}');
+    }
+}
+impl<K, V> Default on HashMap<K, V> { fn default() -> HashMap<K, V> { HashMap::new() } }
 
 # ---- iteration ----
 
 trait Iterator with Item {
     fn next(mut self) -> Option<Self::Item>;
     fn enumerate(move self) -> Enumerate<Self> { Enumerate { iter = self, at = 0 } }
+    fn collect<C needs FromIterator<Self::Item>>(move self) -> C { C::from_iter(self) }
+    fn sum<Self::Item needs Sum>(move self) -> Self::Item::Output { total::<Self::Item, Self>(self) }
+    fn take(move self, n: usize) -> Take<Self> { Take { iter = self, left = n } }
+    fn skip(move self, n: usize) -> Self {
+        let mut it = self;
+        for i in 0..n { if it.next().is_none() { break; } }
+        it
+    }
+    fn nth(mut self, n: usize) -> Option<Self::Item> {
+        for i in 0..n { self.next()?; }
+        self.next()
+    }
+    fn last(move self) -> Option<Self::Item> {
+        let mut it = self;
+        let mut found = None;
+        while let Some(x) = it.next() { found = Some(x); }
+        found
+    }
+    fn max<Self::Item needs Ord>(move self) -> Option<Self::Item> {
+        let mut it = self;
+        let mut best = it.next()?;
+        while let Some(x) = it.next() { if x >= best { best = x; } }
+        Some(best)
+    }
+    fn min<Self::Item needs Ord>(move self) -> Option<Self::Item> {
+        let mut it = self;
+        let mut best = it.next()?;
+        while let Some(x) = it.next() { if x < best { best = x; } }
+        Some(best)
+    }
+    fn zip<J needs Iterator>(move self, other: J) -> Zip<Self, J> { Zip { a = self, b = other } }
+    fn chain<J needs Iterator with Item = Self::Item>(move self, other: J) -> Chain<Self, J> {
+        Chain { a = self, b = other }
+    }
     fn count(move self) -> usize {
         let mut it = self;
         let mut n = 0;
@@ -151,6 +382,75 @@ move struct RangeInclusive<T> { start: T, end: T, done: bool }
 move struct IntoIter<T> { items: Vec<T> }
 move struct Enumerate<I> { iter: I, at: usize }
 move struct Rev<I> { iter: I }
+
+move struct Take<I> { iter: I, left: usize }
+move struct Zip<A, B> { a: A, b: B }
+move struct Chain<A, B> { a: A, b: B }
+
+impl<I needs Iterator> Iterator on Take<I> with Item = I::Item {
+    fn next(mut self) -> Option<I::Item> {
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        self.iter.next()
+    }
+}
+impl<A needs Iterator, B needs Iterator> Iterator on Zip<A, B> with Item = (A::Item, B::Item) {
+    fn next(mut self) -> Option<(A::Item, B::Item)> {
+        let x = self.a.next()?;
+        let y = self.b.next()?;
+        Some((x, y))
+    }
+}
+impl<A needs Iterator, B needs Iterator with Item = A::Item> Iterator on Chain<A, B> with Item = A::Item {
+    fn next(mut self) -> Option<A::Item> {
+        match self.a.next() { Some(x) => Some(x), None => self.b.next() }
+    }
+}
+
+trait Sum with Output { fn sum<I needs Iterator with Item = Self>(items: I) -> Self::Output; }
+fn total<T needs Sum, I needs Iterator with Item = T>(items: I) -> T::Output { T::sum(items) }
+
+trait FromIterator<T> { fn from_iter<I needs Iterator with Item = T>(items: I) -> Self; }
+impl<T> FromIterator<T> on Vec<T> {
+    fn from_iter<I needs Iterator with Item = T>(items: I) -> Vec<T> {
+        let mut items = items;
+        let mut out = Vec::new();
+        while let Some(x) = items.next() { out.push(x); }
+        out
+    }
+}
+impl FromIterator<char> on String {
+    fn from_iter<I needs Iterator with Item = char>(items: I) -> String {
+        let mut items = items;
+        let mut out = String::new();
+        while let Some(c) = items.next() { out.push(c); }
+        out
+    }
+}
+impl FromIterator<&str> on String {
+    fn from_iter<I needs Iterator with Item = &str>(items: I) -> String {
+        let mut items = items;
+        let mut out = String::new();
+        while let Some(s) = items.next() { out.push_str(s); }
+        out
+    }
+}
+impl FromIterator<String> on String {
+    fn from_iter<I needs Iterator with Item = String>(items: I) -> String {
+        let mut items = items;
+        let mut out = String::new();
+        while let Some(s) = items.next() { out.push_str(&s); }
+        out
+    }
+}
+impl<K needs Hash + Equal, V> FromIterator<(K, V)> on HashMap<K, V> {
+    fn from_iter<I needs Iterator with Item = (K, V)>(items: I) -> HashMap<K, V> {
+        let mut items = items;
+        let mut out = HashMap::new();
+        while let Some((k, v)) = items.next() { out.insert(k, v); }
+        out
+    }
+}
 
 impl<T> Iterator on Range<T> with Item = T { fn next(mut self) -> Option<T> { todo() } }
 impl<T> DoubleEnded on Range<T> { fn next_back(mut self) -> Option<T> { todo() } }
@@ -180,6 +480,7 @@ impl<I needs DoubleEnded> DoubleEnded on Rev<I> {
 
 impl<r1, T> Iterator on Iter<r1, T> with Item = &r1 T { fn next(mut self) -> Option<&r1 T> { todo() } }
 impl<r1, T> DoubleEnded on Iter<r1, T> { fn next_back(mut self) -> Option<&r1 T> { todo() } }
+impl<r1> DoubleEnded on Chars<r1> { fn next_back(mut self) -> Option<char> { todo() } }
 impl<r1, T> Iterator on IterMut<r1, T> with Item = &r1 mut T {
     fn next(mut self) -> Option<&r1 mut T> { todo() }
 }
@@ -234,7 +535,10 @@ mod ops {
 }
 
 mod error {
-    trait Error needs Debug + Display {}
+    trait Error needs Debug + Display {
+        # The texts of the errors that caused this one, until `source` can return a `dyn Error`.
+        fn causes(self) -> Vec<String> { Vec::new() }
+    }
 }
 
 mod mem {
@@ -245,6 +549,9 @@ mod mem {
 }
 
 mod io {
+    fn read_line() -> Option<String> { todo() }
+    fn read_all() -> String { todo() }
+
     fn write_out(text: String) { todo() }
     fn write_err(text: String) { todo() }
 }

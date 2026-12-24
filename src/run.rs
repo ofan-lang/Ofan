@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
 use crate::ast::{BinOp, UnOp};
@@ -41,7 +41,12 @@ const STACK: usize = 256 << 20;
 const MARGIN: usize = 1 << 20;
 
 /// Checks a program and runs it.
-pub fn run(source: &str, out: &mut (dyn Write + Send), err: &mut (dyn Write + Send)) -> Ended {
+pub fn run(
+    source: &str,
+    input: &mut (dyn BufRead + Send),
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+) -> Ended {
     if let crate::CheckOutcome::Rejected(errors) = crate::check(source) {
         return Ended::Rejected(errors);
     }
@@ -58,7 +63,7 @@ pub fn run(source: &str, out: &mut (dyn Write + Send), err: &mut (dyn Write + Se
             match Code::new(&program, &parsed.text) {
                 Err(Stop::Unsupported(span, what)) => Ended::Unsupported(span, what),
                 Err(Stop::Error(d)) => Ended::Rejected(vec![d]),
-                Ok(code) => Machine::new(&code, out, err).main(),
+                Ok(code) => Machine::new(&code, input, out, err).main(),
             }
         };
         let thread = std::thread::Builder::new().stack_size(STACK);
@@ -306,6 +311,7 @@ impl Frame<'_> {
 
 pub struct Machine<'a, 'o> {
     pub code: &'a Code<'a>,
+    pub input: &'o mut (dyn BufRead + Send),
     pub out: &'o mut (dyn Write + Send),
     pub err: &'o mut (dyn Write + Send),
     slots: Vec<Slot>,
@@ -332,11 +338,13 @@ fn address() -> usize {
 impl<'a, 'o> Machine<'a, 'o> {
     fn new(
         code: &'a Code<'a>,
+        input: &'o mut (dyn BufRead + Send),
         out: &'o mut (dyn Write + Send),
         err: &'o mut (dyn Write + Send),
     ) -> Machine<'a, 'o> {
         Machine {
             code,
+            input,
             out,
             err,
             slots: Vec::new(),

@@ -77,7 +77,8 @@ fn run_file(path: &str, source: &str) -> ExitCode {
     } else {
         Box::new(BufWriter::new(stdout))
     };
-    match run::run(source, &mut *out, &mut std::io::stderr()) {
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    match run::run(source, &mut input, &mut *out, &mut std::io::stderr()) {
         Ended::Exit(code) => ExitCode::from(code as u8),
         Ended::Rejected(diags) => {
             report(path, source, diags);
