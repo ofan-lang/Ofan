@@ -1,6 +1,6 @@
 # compiles
-derive Equal, Debug on Point;
 move struct Point { x: i32, y: i32 }
+derive Equal, Debug on Point;
 
 fn main() {
     let a = Point { x = 1, y = 2 };

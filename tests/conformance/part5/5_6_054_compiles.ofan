@@ -1,5 +1,5 @@
 # compiles
-struct Countdown { n: i32 }
+move struct Countdown { n: i32 }                        # an iterator is not Copy (see 6.1)
 
 impl Iterator on Countdown with Item = i32 {
     fn next(mut self) -> Option<Self::Item> {

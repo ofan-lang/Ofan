@@ -1,5 +1,5 @@
 # error: a receiver is written `self`, not `&self`
-#   help: `fn get(self) -> i32`
+#   help: `self`
 struct Counter { n: i32 }
 
 impl Counter {

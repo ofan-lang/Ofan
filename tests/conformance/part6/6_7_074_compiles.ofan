@@ -1,8 +1,8 @@
 # compiles
-struct Cell { alive: bool }
-struct Grid { cells: Vec<Cell>, w: usize }
+struct Tile { alive: bool }
+struct Grid { tiles: Vec<Tile>, w: usize }
 trait Lookup with Item { fn first(self) -> Option<Self::Item>; }
 
-impl Lookup on &Grid with Item = &Cell {           # one region for both `&`
-    fn first(self) -> Option<Self::Item> { self.cells.get(0) }
+impl Lookup on &Grid with Item = &Tile {           # one region for both `&`
+    fn first(self) -> Option<Self::Item> { self.tiles.get(0) }
 }

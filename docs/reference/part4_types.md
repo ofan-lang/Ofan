@@ -96,7 +96,7 @@ fn main() {
 
 ### Methods whose receiver is inferred
 
-A method whose receiver is inferred has no known function type while types are checked. Naming it as a value (`items.iterate().map(Item::label)`) is an error. The help writes the receiver (`fn label(self)`) or a closure: `map(fn(i) { i.label() })`.
+A method whose receiver is inferred has no known function type while types are checked. Naming it as a value (`items.iterate().map(Item::label)`) is an error. The help passes a closure: `map(fn(i) { i.label() })`. See 6.3.
 
 ---
 
@@ -155,7 +155,7 @@ fn main() {
 
 ```ofan
 # error: `i32` and `i64` are different types
-#   help: widen the narrower operand: `(a as i64) + b`
+#   help: widen the narrower operand: `i64::from(a) + b`, or `(a as i64) + b`
 fn main() {
     let a: i32 = 1;
     let b: i64 = 2;
@@ -687,7 +687,7 @@ fn main() {
 - A range index `a[x..y]` gives a slice. Its bounds are of one integer type. It fails when start is greater than end or end is greater than the length. When all three are constants, that is a compile error.
 - A literal index takes its default type, `i32`.
 - A non-failing lookup is the library method `get`, which returns an `Option`.
-- At other types, `a[i]` calls the `Index` trait (see Part 10).
+- At other types, `a[i]` calls the `Index` or the `IndexMut` trait (see 5.2).
 
 ```ofan
 # compiles
@@ -809,7 +809,7 @@ fn main() {
 ```
 
 ```ofan
-# error: a function with no result omits `->`
+# error: a function with no result leaves out `-> void`
 #   help: `fn log(msg: &str) { ... }`
 fn log(msg: &str) -> void {
     print(msg);
@@ -867,7 +867,7 @@ fn-type = "fn" , "(" , [ type , { "," , type } ] , ")" , [ "->" , type ] ;
 ```ofan
 # compiles
 fn double(x: i32) -> i32 { x * 2 }
-alias Parse = fn(&str) -> Option<i64>;
+alias ParseFn = fn(&str) -> Option<i64>;
 struct Op { name: &static str, run: fn(i32) -> i32 }
 
 fn parse_len(s: &str) -> Option<i64> { Some(s.len() as i64) }
@@ -876,7 +876,7 @@ fn apply_twice<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(f(x)) }
 fn main() {
     let f: fn(i32) -> i32 = double;
     let g: fn(i32) -> i32 = fn(x) { x + 1 };    # no captures
-    let p: Parse = parse_len;
+    let p: ParseFn = parse_len;
     let op = Op { name = "double", run = double };
     let y = (op.run)(3);
     let base = 10;
@@ -1088,6 +1088,7 @@ A `Copy` type is duplicated when it is used again, and any other type is moved.
 - These are `Copy`: numbers, `bool`, `char`, `void`, `never`, shared references, raw pointers, function pointers and function items. So are the tuples, arrays, structs, enums and closures made of `Copy` parts.
 - There is no size limit.
 - `&mut T`, `Box<T>`, `String` and `Vec<T>` are not `Copy`.
+- The library types `Marker<T>` and `Handle<T>` are `Copy` for every `T` (see 6.1).
 - The compiler infers `Copy` for a struct or enum from its fields. No marker is needed.
 - `move struct` and `move enum` make a type never `Copy`.
 - `copy struct` and `copy enum` state in the signature that the type is `Copy` exactly when all its type parameters are. The compiler checks the fields. The error names the field that is not `Copy`.
@@ -1107,7 +1108,7 @@ A `Copy` type is duplicated when it is used again, and any other type is moved.
 ```ofan
 # compiles
 struct Vec3 { x: f32, y: f32, z: f32 }       # Copy, with no marker
-move struct Handle { id: u32 }               # never Copy
+move struct Ticket { id: u32 }               # never Copy
 
 fn main() {
     let v = Vec3 { x = 1.0, y = 2.0, z = 3.0 };
@@ -1115,8 +1116,8 @@ fn main() {
     let b = v;                               # v is still usable
     let grid: [1024 of u8] = [1024 of 0];
     let g = copy grid;                       # the copy is written: no warning
-    let h = Handle { id = 1 };
-    let k = h;                               # moved
+    let t = Ticket { id = 1 };
+    let u = t;                               # moved
 }
 ```
 

@@ -1,6 +1,6 @@
 ## Part 6. Ownership and regions
 
-This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports. Section 6.10 describes arenas and handles, the Level 1 way to write values that refer to each other.
+This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move`, `mut self` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports. Section 6.10 describes arenas and handles, the Level 1 way to write values that refer to each other.
 
 In the messages shown here, a line number counts from the first code line below the marker comments of the example.
 
@@ -101,24 +101,24 @@ A programmer may override the inference on a struct or enum declaration (see Par
 
 - `move struct` and `move enum` make the type never Copy.
 - `copy struct` and `copy enum` say that the type is Copy exactly when all its type parameters are Copy.
-- The compiler checks, in the package that declares a `copy` type, that every field is Copy whenever the parameters are. The error names the field that is not.
+- The compiler checks, in the package that declares a `copy` type, that every field is Copy whenever the parameters are. The error names the field that is not. A field of type `String` or `Vec<T>` is never Copy, so a `copy` type cannot have one.
 - An exported struct or enum must carry `copy` or `move` (see 6.9).
-- A type that is also Copy for an argument that is not Copy (a field of type `fn() -> T`) is narrowed by `copy`. It is no error.
+- `copy` can narrow a type. With only a field of type `fn() -> T`, a type is Copy for every `T`; marked `copy`, it is Copy only when `T` is. That is not an error.
 
 ```ofan
 # compiles
-move struct Handle { fd: i32 }          # would be Copy by its fields; the author says it is not
+move struct Socket { fd: i32 }          # would be Copy by its fields; the author says it is not
 
 fn main() {
-    let h = Handle { fd = 3 };
-    let k = h;                          # moves
-    print(f"{k.fd}");
+    let s = Socket { fd = 3 };
+    let t = s;                          # moves
+    print(f"{t.fd}");
 }
 ```
 
 ```ofan
-# error: `Pair` is marked `copy`, but its field `name` is not Copy when `T` is
-#   help: remove `copy`, or change the field
+# error: `Pair` is marked `copy`, but its field `name` is a `String`, which is never Copy
+#   help: remove `copy`, or change the type of `name`
 copy struct Pair<T> { value: T, name: String }
 ```
 
@@ -284,7 +284,7 @@ fn bump(n: &i32) -> i32 {
 ```ofan
 # error: cannot move a `String` out of `*r`
 #   help: `r.clone()`
-fn take(r: &String) -> String {
+fn copy_text(r: &String) -> String {
     let s = *r;
     s
 }
@@ -564,7 +564,7 @@ A `&` written in a struct or enum field without a region is an error. The help l
 # error: a field that holds a reference must say how long the reference lives
 #   help: `name: String` if `User` owns its text
 #   help: `name: &static str` if every name is a literal
-#   help: if `User` borrows text that lives elsewhere, the struct needs a declared region (Level 2, see 6.7)
+#   help: `struct User<r1> { name: &r1 str, age: u32 }` if `User` borrows text that lives elsewhere (Level 2, see 6.7)
 struct User { name: &str, age: u32 }
 ```
 
@@ -648,15 +648,15 @@ fn main() {
 - The help depends on the use, and `move self` comes last.
 - When the path is the result, the helps are a borrowed result (`-> &str` with `&self.name`, which comes from `self`), then `self.name.clone()`, then `move self`.
 - When the path is replaced in place (`self.state = match self.state { ... }`), the help is `take` or `replace`.
-- When the path is the argument of `print`, `print_inline` or `eprint`, the help is the one of 5.11, which has no copy.
+- When the path is the argument of `print`, `print_inline` or `eprint`, the help is the one of 5.11, which does not suggest `.clone()`.
 - Any other use gets `&self.items` to read it, then `.clone()`, then `move self`.
 
 ```ofan
-# error: this moves `self.text`, but `take` only borrows `self`
-#   help: `-> &str` with `&self.text`, or `self.text.clone()`, or `move self` if `take` consumes the note
+# error: this moves `self.text`, but `into_text` only borrows `self`
+#   help: `-> &str` with `&self.text`, or `self.text.clone()`, or `move self` if `into_text` consumes the note
 struct Note { text: String }
 impl Note {
-    fn take(self) -> String { self.text }
+    fn into_text(self) -> String { self.text }
 }
 ```
 
@@ -755,7 +755,7 @@ impl User {
     fn name(self) -> &str { &self.name }       # the result borrows from `self`
 }
 
-fn first_word(s: &str) -> &str { &s[0..1] }    # one input: the result borrows from `s`
+fn first_letter(s: &str) -> &str { &s[0..1] }  # one input: the result borrows from `s`
 
 fn pick(v: &Vec<String>, i: &usize) -> &String { &v[*i] }   # `&usize` cannot give a `&String`: dropped
 
@@ -764,7 +764,7 @@ fn app_name() -> &static str { "ofan" }
 fn main() {
     let u = User { name = String::from("ana") };
     print(u.name());
-    print(first_word("hello"));
+    print(first_letter("hello"));
     print(app_name());
 }
 ```
@@ -1207,7 +1207,7 @@ fn count(t: Token<..>) { }
 # error: a field that holds a reference must say how long the reference lives
 #   help: `name: String` if `User` owns its text
 #   help: `name: &static str` if every name is a literal
-#   help: `struct User<r1> { name: &r1 str, age: u32 }` if `User` borrows text that lives elsewhere (level 2)
+#   help: `struct User<r1> { name: &r1 str, age: u32 }` if `User` borrows text that lives elsewhere (Level 2, see 6.7)
 struct User { name: &str, age: u32 }
 ```
 
@@ -1229,7 +1229,7 @@ fn main() {
 - A function type whose result could come from two inputs is the error of 6.4. The help is a trait whose method has its own tag.
 - A tag inside a function type names a region that an enclosing item declares, and the type then carries that region. A quantifier written inside the function type does not exist in v1.
 - Outside a function type, an untagged `&` in a bound or a requirement entry of a `<...>` list is an error that asks for a tag.
-- A value held in a field is called with parentheses: `(r.handler)(app, req)`. `r.handler(app, req)` is a method call. When the type has no such method but has a field with a function type, the error says "`handler` is a field, not a method".
+- A value held in a field is called with parentheses: `(r.handler)(app, req)`. `r.handler(app, req)` is a method call. When the type has no such method but has a field with a function type, the error says "`handler` is a field of `Route`, not a method".
 
 ```ofan
 # compiles
@@ -1238,7 +1238,7 @@ struct Request { path: String }
 struct Response { code: u32 }
 
 struct Route { path: &static str, handler: fn(&mut App, &Request) -> Response }   # no region on Route
-alias Parse = fn(&str) -> Option<i64>;
+alias ParseFn = fn(&str) -> Option<i64>;
 
 fn home(app: &mut App, req: &Request) -> Response {
     app.hits += 1;
@@ -1272,7 +1272,7 @@ struct Pick { choose: fn(&str, &str) -> &str }
 ```
 
 ```ofan
-# error: the result may come from either input, and a tag inside a function type can only be one declared outside
+# error: the result of this function type may come from either input, and a function type cannot declare a tag of its own
 #   help: define a trait whose method has its own tag: `fn join<r1>(self, a: &r1 str, b: &r1 str) -> &r1 str`
 fn run<F needs Fn<fn(&str, &str) -> &str>>(f: F) { }
 ```
@@ -1317,7 +1317,7 @@ fn main() {
 ### Regions in impl headers
 
 - In an `impl` header, every `&` without a tag and every `_` written as a region argument stand for the same region: one anonymous region parameter of the impl.
-- The positions are the type after `on` (or the type of an inherent impl), the trait arguments and the `with` bindings. So `impl Lookup on &Grid with Item = &Cell` is valid, and its two references share one region.
+- The positions are the type after `on` (or the type of an inherent impl), the trait arguments and the `with` bindings. So `impl Lookup on &Grid with Item = &Tile` is valid, and its two references share one region.
 - A function type in the header keeps its own rule: an untagged `&` inside it is quantified, not the impl's region.
 - The anonymous region is not in scope in the `<...>` bounds. An untagged `&` there is an error.
 - A header with two or more untagged positions, one of them in an invariant position, is an error that shows the header with tags. An invariant position is one behind `&mut`, inside a type argument that its type is invariant in, or inside a raw pointer type.
@@ -1329,12 +1329,12 @@ fn main() {
 
 ```ofan
 # compiles
-struct Cell { alive: bool }
-struct Grid { cells: Vec<Cell>, w: usize }
+struct Tile { alive: bool }
+struct Grid { tiles: Vec<Tile>, w: usize }
 trait Lookup with Item { fn first(self) -> Option<Self::Item>; }
 
-impl Lookup on &Grid with Item = &Cell {           # one region for both `&`
-    fn first(self) -> Option<Self::Item> { self.cells.get(0) }
+impl Lookup on &Grid with Item = &Tile {           # one region for both `&`
+    fn first(self) -> Option<Self::Item> { self.tiles.get(0) }
 }
 ```
 
@@ -1610,7 +1610,7 @@ fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
 
 fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
     match t[h].parent {
-        Some(p) => f"{path(t, p)}/{t[h].name}",
+        Some(p) => f"{path(t, p)}/{t[h].name}".to_string(),
         None => t[h].name.clone(),
     }
 }
