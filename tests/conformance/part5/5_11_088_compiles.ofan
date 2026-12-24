@@ -1,0 +1,11 @@
+# compiles
+struct Contact { name: String }
+
+fn main() {
+    let c = Contact { name = String::from("Ana") };
+    for i in 0..2 {
+        print(f"{c.name}");      # a hole borrows
+    }
+    print(&c.name);              # a written borrow
+    print(c.name);               # moves: `c.name` is not used again
+}

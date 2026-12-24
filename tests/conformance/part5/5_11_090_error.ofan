@@ -1,0 +1,7 @@
+# error: cannot move `c.name` out from behind `&`
+#   help: `print(f"{c.name}")` or `print(&c.name)`
+struct Contact { name: String }
+
+fn show(c: &Contact) {
+    print(c.name);
+}

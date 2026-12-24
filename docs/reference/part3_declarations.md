@@ -369,7 +369,7 @@ field       = [ visibility ] , name , ":" , type ;
 - Fields that share a type are not grouped. `x, y: f32` is not valid.
 - A field has no default value.
 - A duplicate field name is an error.
-- A struct that contains itself without indirection is an error. The help suggests `Box<T>`.
+- A struct that contains itself without indirection is an error. The help suggests `Box<T>`, and then `Handle<T>`, for elements that live in an `Arena` (see 6.10).
 - The order of the fields is significant: it fixes the order of derived `Compare`, `Hash` and `Debug`.
 - A struct is Copy or Move. It is inferred from its fields. `copy struct` and `move struct` write the choice (see Part 6).
 - An exported struct writes `copy` or `move`. A missing mark is an error that says which one is inferred today.
@@ -390,6 +390,7 @@ pub copy struct Token { pub kind: u8, pos: u32 }     # `pos` is seen inside the 
 ```ofan
 # error: struct `List` contains itself without indirection
 #   help: `Box<List>`
+#   help: or `Handle<List>`, if the elements live in an `Arena`
 struct List { value: i32, next: Option<List> }
 ```
 
