@@ -98,6 +98,10 @@ pub enum Kind {
     Assign(Box<Expr>, Box<Expr>),
     AssignOp(BinOp, Box<Expr>, Box<Expr>),
     Call(CallId, Vec<Expr>),
+    /// A function with a name used as a value: the call that resolves it.
+    FnItem(CallId),
+    /// A call of a value whose type is a function pointer: the callee and the arguments.
+    CallValue(Box<Expr>, Vec<Expr>),
     Block(Vec<Stmt>, Option<Box<Expr>>),
     If(Box<Cond>, Box<Expr>, Option<Box<Expr>>),
     Match(Box<Expr>, Vec<Arm>),
@@ -268,6 +272,7 @@ impl Expr {
                 lo.iter().chain(hi).for_each(|e| e.walk(f));
             }
             Kind::List(es) | Kind::Call(_, es) => list(&mut es.iter()),
+            Kind::CallValue(callee, es) => list(&mut std::iter::once(&**callee).chain(es)),
             Kind::Make { fields, base, .. } => {
                 list(&mut fields.iter().map(|(_, e)| e).chain(base.as_deref()));
             }
@@ -310,7 +315,8 @@ impl Expr {
             | Kind::Local(_)
             | Kind::Const(_)
             | Kind::Break(_)
-            | Kind::Continue(_) => {}
+            | Kind::Continue(_)
+            | Kind::FnItem(_) => {}
         }
     }
 }

@@ -279,6 +279,121 @@ fn a_program_ends_with_its_code() {
 }
 
 #[test]
+fn function_pointers_are_values_that_run() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+struct Op { run: fn(i32) -> i32 }
+fn main() {
+    let g: fn(i32) -> i32 = double;       # a function with a name as a value
+    print(apply(double, 3));              # passed as an argument
+    print(g(4));                          # called through a local
+    let op = Op { run = double };
+    print((op.run)(5));                   # called through a field
+}
+"#,
+        "6\n8\n10",
+    );
+}
+
+#[test]
+fn a_function_pointer_is_copy() {
+    prints(
+        r#"
+fn d(x: i32) -> i32 { x }
+fn main() {
+    let p: fn(i32) -> i32 = d;
+    print(p(1));
+    print(p(2));              # a second call: `p` is not moved
+    let q = p;                # a copy
+    print(p(3));              # `p` stays usable
+    print(q.clone()(4));      # `clone` of a function pointer
+}
+"#,
+        "1\n2\n3\n4",
+    );
+}
+
+#[test]
+fn a_requirement_calls_a_function_pointer() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn apply_twice<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(f(x)) }
+fn by_ref<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(x) }
+fn by_mut<F needs FnMut<fn(i32) -> i32>>(mut f: F, x: i32) -> i32 { f(x) }
+fn main() {
+    print(apply_twice(double, 5));   # a function with a name meets `Fn`
+    let p: fn(i32) -> i32 = double;
+    print(by_ref(&p, 5));            # `&F` meets `Fn`
+    print(by_mut(&mut p, 6));        # `&mut F` meets `FnMut`
+}
+"#,
+        "20\n10\n12",
+    );
+}
+
+#[test]
+fn function_pointers_in_structures_and_results() {
+    prints(
+        r#"
+fn hi() { print("hi"); }
+fn inc(x: i32) -> i32 { x + 1 }
+fn dec(x: i32) -> i32 { x - 1 }
+fn chooser(up: bool) -> fn(i32) -> i32 { if up { inc } else { dec } }
+fn main() {
+    let h: fn() = hi;                 # no arguments, no result
+    h();
+    let ops: Vec<fn(i32) -> i32> = Vec::from([inc, dec]);
+    for op in &ops { print(op(10)); } # a `Vec` of pointers, called through `&`
+    let f = chooser(true);            # a function that returns a pointer
+    print(f(41));
+}
+"#,
+        "hi\n11\n9\n42",
+    );
+}
+
+#[test]
+fn a_requirement_signature_fixes_the_result_type() {
+    prints(
+        r#"
+fn double(x: i32) -> i32 { x * 2 }
+fn a<T, U, F needs Fn<fn(T) -> U>>(f: F, x: T) -> U { f(x) }
+fn main() { print(a(double, 4)); }   # the parameter in the result is fixed by `double`
+"#,
+        "8",
+    );
+}
+
+#[test]
+fn a_reference_meets_only_the_right_fn_trait() {
+    // `&F` is `Fn`, so it is never `FnMut` unless `F` is `Fn`.
+    let shared = r#"
+fn id(x: i32) -> i32 { x }
+fn two<G needs FnMut<fn(i32) -> i32>>(mut g: G) -> i32 { g(1) }
+fn bad<F needs FnMut<fn(i32) -> i32>>(f: F) -> i32 { two(&f) }
+fn main() { print(bad(id)); }
+"#;
+    let Ended::Rejected(d) = execute(shared).0 else {
+        panic!("`&F` wrongly accepted as `FnMut`")
+    };
+    assert_eq!(d[0].message, "`&F` does not implement `FnMut`");
+    // `&mut F` is `FnMut`, so it is `FnOnce`, but never `Fn`.
+    let mutable = r#"
+fn id(x: i32) -> i32 { x }
+fn one<G needs FnOnce<fn(i32) -> i32>>(g: G) -> i32 { g(1) }
+fn bad<F needs FnOnce<fn(i32) -> i32>>(mut f: F) -> i32 { one(&mut f) }
+fn main() { print(bad(id)); }
+"#;
+    let Ended::Rejected(d) = execute(mutable).0 else {
+        panic!("`&mut F` wrongly accepted as `FnOnce`")
+    };
+    assert_eq!(d[0].message, "`&mut F` does not implement `FnOnce`");
+}
+
+#[test]
 fn nothing_runs_before_everything_is_supported() {
     let (ended, out, _) = execute("fn main() { print(1); let f = fn(x) x + 1; }");
     assert!(matches!(ended, Ended::Unsupported(_, what) if what == "closures"));

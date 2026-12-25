@@ -97,6 +97,8 @@ pub enum Value {
     /// A `&[T]`: the list, the first element and the length.
     Slice(Rc<View>),
     Format(Rc<Vec<Piece>>),
+    /// A function pointer: what it reaches when it is called.
+    Func(Target),
 }
 
 /// A place: a slot, and the way to a part of its value.
@@ -938,6 +940,23 @@ impl<'a, 'o> Machine<'a, 'o> {
                 let args = self.eval_all(fr, args, &types)?;
                 let target = &fr.inst.calls[*call];
                 self.call(target, args, span)?
+            }
+            Kind::FnItem(call) => Value::Func(fr.inst.calls[*call].clone()),
+            Kind::CallValue(callee, args) => {
+                // The value may be a function pointer, or a reference or box that holds one:
+                // `&F`, `&mut F` and `Box<F>` all satisfy the closure traits (4.10).
+                let mut v = self.eval(fr, callee)?;
+                let target = loop {
+                    match v {
+                        Value::Func(t) => break t,
+                        Value::Ref(p) => v = self.get(&p, span)?.clone(),
+                        Value::Boxed(b) => v = *b,
+                        other => unreachable!("a call of a function pointer, not {other:?}"),
+                    }
+                };
+                let types: Vec<TypeId> = args.iter().map(|e| fr.ty(e)).collect();
+                let args = self.eval_all(fr, args, &types)?;
+                self.call(&target, args, span)?
             }
             Kind::Block(stmts, tail) => {
                 let mark = self.scope.len();

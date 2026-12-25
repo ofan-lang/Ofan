@@ -335,6 +335,9 @@ impl<'a> Infer<'a> {
             (Ty::Adt(i, x), Ty::Adt(j, y)) if i == j => {
                 x.iter().zip(y.iter()).all(|(a, b)| self.unify(a, b))
             }
+            (Ty::Fn(x, r), Ty::Fn(y, s)) if x.len() == y.len() => {
+                x.iter().zip(y.iter()).all(|(a, b)| self.unify(a, b)) && self.unify(r, s)
+            }
             _ => false,
         }
     }
@@ -814,7 +817,7 @@ impl<'a> Infer<'a> {
                     };
                     Ok(self.expr(Kind::Const(*c), ty, span))
                 }
-                Some(Name::Fn(_)) => unsupported(span, "a function used as a value"),
+                Some(Name::Fn(id)) => self.fn_value(*id, span),
                 Some(Name::Other(_, what)) => unsupported(span, *what),
                 Some(_) => error(span, format!("`{name}` is a type, not a value"), ""),
                 None if is_prelude(name) => unsupported(
@@ -2099,14 +2102,22 @@ impl<'a> Infer<'a> {
     // ---- calls ----
 
     fn call(&mut self, f: &Ast, args: &[Ast], want: Option<&Ty>, span: Span) -> Res<Expr> {
-        let ExprKind::Path(p) = &strip(f).kind else {
-            return unsupported(f.span, "a call of a value");
+        let fe = strip(f);
+        // A call of a value whose type is a function pointer: a local, a field, or any
+        // expression that is not a path to an item.
+        let is_value = match &fe.kind {
+            ExprKind::Path(p) => {
+                p.segments.len() == 1 && self.lookup(&p.segments[0].name.name).is_some()
+            }
+            _ => true,
         };
-        if let [seg] = p.segments.as_slice()
-            && self.lookup(&seg.name.name).is_some()
-        {
-            return unsupported(f.span, "a call of a value");
+        if is_value {
+            let callee = self.infer(fe, None)?;
+            return self.call_value(callee, args, span);
         }
+        let ExprKind::Path(p) = &fe.kind else {
+            unreachable!("a path call")
+        };
         if let Some((id, v, targs)) = self.variant(p)? {
             let p = self.p;
             let decl = &p.adts[id].variants[v];
@@ -2165,6 +2176,62 @@ impl<'a> Infer<'a> {
             SelfMode::Take => self.read(x),
             mode => self.borrow(x, mode != SelfMode::Read),
         }
+    }
+
+    /// A function with a name used as a value (4.10). Only a free function with no generics
+    /// and no requirements becomes a function pointer; anything else is not supported here.
+    fn fn_value(&mut self, id: FnId, span: Span) -> Res<Expr> {
+        let f = &self.p.fns[id];
+        let sig = f.sig.clone()?;
+        if sig.receiver.is_some() || !f.generics.is_empty() || !sig.needs.is_empty() {
+            return unsupported(span, "a function used as a value");
+        }
+        let ty = Ty::Fn(
+            sig.params.iter().cloned().collect(),
+            Rc::new(sig.ret.clone()),
+        );
+        let call = self.reach(Callee::Fn(id, Vec::new()));
+        Ok(self.expr(Kind::FnItem(call), ty, span))
+    }
+
+    /// The signature of a value that can be called: a function pointer, or a type whose
+    /// requirements include `Fn`, `FnMut` or `FnOnce` (4.10).
+    fn fn_signature(&self, ty: &Ty) -> Option<(Vec<Ty>, Ty)> {
+        // A `&F`, `&mut F` or `Box<F>` is called like the `F` it holds (4.10).
+        if let Ty::Fn(params, ret) = ty.peeled() {
+            return Some((params.to_vec(), (**ret).clone()));
+        }
+        let family =
+            |tr: TraitId| matches!(self.p.traits[tr].name.as_str(), "Fn" | "FnMut" | "FnOnce");
+        self.env.iter().find_map(|need| match need.args.first() {
+            Some(Ty::Fn(params, ret)) if need.ty == *ty && family(need.trait_) => {
+                Some((params.to_vec(), (**ret).clone()))
+            }
+            _ => None,
+        })
+    }
+
+    /// A call of a value whose type is a function pointer `fn(A) -> R`, or a type parameter
+    /// with an `Fn`, `FnMut` or `FnOnce` requirement.
+    fn call_value(&mut self, callee: Expr, args: &[Ast], span: Span) -> Res<Expr> {
+        let cty = self.shallow(&self.of(&callee));
+        let Some((params, ret)) = self.fn_signature(&cty) else {
+            return unsupported(callee.span, "a call of a value");
+        };
+        if args.len() != params.len() {
+            let n = params.len();
+            let s = if n == 1 { "" } else { "s" };
+            let msg = format!(
+                "this function takes {n} argument{s}, and {} are given",
+                args.len()
+            );
+            return error(span, msg, "");
+        }
+        let mut out = Vec::new();
+        for (a, p) in args.iter().zip(params.iter()) {
+            out.push(self.check(a, p)?);
+        }
+        Ok(self.expr(Kind::CallValue(Box::new(callee), out), ret, span))
     }
 
     fn finish_call(
@@ -2895,6 +2962,21 @@ impl<'a> Infer<'a> {
             if !fits {
                 let msg = format!("`{}` does not fit `{}`", self.src(l.span), self.show(&l.ty));
                 return error(l.span, msg, "");
+            }
+        }
+        // A type parameter that appears in the signature of an `Fn`, `FnMut` or `FnOnce`
+        // requirement is fixed by the function the requirement is proved with (parameters
+        // fixed, Part 3): unify the required signature with the function's own type.
+        for (need, _) in &self.needs.clone() {
+            if matches!(
+                self.p.traits[need.trait_].name.as_str(),
+                "Fn" | "FnMut" | "FnOnce"
+            ) && let Some(sig) = need.args.first()
+            {
+                let subject = self.deep(&need.ty);
+                if let Ty::Fn(..) = subject.peeled() {
+                    self.unify(&subject.peeled().clone(), sig);
+                }
             }
         }
         let unknown = |t: &Ty| t.any(&mut |t| matches!(t, Ty::Var(_) | Ty::Infer));

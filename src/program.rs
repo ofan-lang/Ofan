@@ -155,6 +155,8 @@ pub enum Ty {
     Param(u32, Rc<str>),
     /// An associated type whose subject is not known yet, or is a parameter.
     Proj(Rc<Ty>, Rc<str>),
+    /// A function pointer type `fn(A, B) -> R`: its parameters and its result.
+    Fn(Rc<[Ty]>, Rc<Ty>),
 }
 
 impl Ty {
@@ -175,6 +177,7 @@ impl Ty {
             Ty::Slice(t) => Ty::Slice(Rc::new(t.map(f))),
             Ty::Adt(id, ts) => Ty::Adt(*id, ts.iter().map(|t| t.map(f)).collect()),
             Ty::Proj(t, n) => Ty::Proj(Rc::new(t.map(f)), n.clone()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|t| t.map(f)).collect(), Rc::new(r.map(f))),
             t => t.clone(),
         };
         f(t)
@@ -186,6 +189,7 @@ impl Ty {
                 Ty::Ref(_, t) | Ty::Slice(t) | Ty::Proj(t, _) => t.any(f),
                 Ty::Tuple(ts) | Ty::Adt(_, ts) => ts.iter().any(|t| t.any(f)),
                 Ty::Array(t, n) => t.any(f) || n.any(f),
+                Ty::Fn(ps, r) => ps.iter().any(|t| t.any(f)) || r.any(f),
                 _ => false,
             }
     }
@@ -1113,7 +1117,14 @@ impl Program {
                 Ty::Tuple(ts.iter().map(|t| self.ty(t, sc)).collect::<Res<_>>()?)
             }
             TypeKind::Path(p) => self.path_ty(p, sc)?,
-            TypeKind::Fn { .. } => return unsupported(ty.span, "function types"),
+            TypeKind::Fn { params, ret } => {
+                let params: Rc<[Ty]> = params.iter().map(|t| self.ty(t, sc)).collect::<Res<_>>()?;
+                let ret = match ret {
+                    Some(r) => self.ty(r, sc)?,
+                    None => Ty::Void,
+                };
+                Ty::Fn(params, Rc::new(ret))
+            }
             TypeKind::RawPtr { .. } => return unsupported(ty.span, "raw pointers"),
             TypeKind::Dyn { .. } => return unsupported(ty.span, "`dyn` types"),
             TypeKind::Opaque(_) => return unsupported(ty.span, "a result written with `needs`"),
@@ -1276,6 +1287,14 @@ impl Program {
             Ty::Adt(id, ts) => format!("{}<{}>", self.adts[*id].name, list(ts)),
             Ty::Param(_, n) => n.to_string(),
             Ty::Proj(t, n) => format!("{}::{n}", self.show(t)),
+            Ty::Fn(ps, r) => {
+                let ret = if **r == Ty::Void {
+                    String::new()
+                } else {
+                    format!(" -> {}", self.show(r))
+                };
+                format!("fn({}){ret}", list(ps))
+            }
         }
     }
 
@@ -1313,6 +1332,8 @@ impl Program {
     pub fn is_copy(&self, t: &Ty, env: &[Need]) -> bool {
         match t {
             Ty::Int(_) | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Char | Ty::Void | Ty::Never => true,
+            // A function pointer and a function item are Copy (4.12, 6.1).
+            Ty::Fn(..) => true,
             Ty::Ref(m, _) => !m,
             Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t, env)),
             Ty::Array(t, _) => self.is_copy(t, env),
@@ -1460,6 +1481,33 @@ impl Program {
         let t_ = &self.traits[tr];
         if !t_.library {
             return false;
+        }
+        // A function pointer satisfies `Fn`, `FnMut` and `FnOnce` for its own signature. So
+        // does `&F` for `Fn`, `&mut F` for `FnMut`, and `Box<F>` with the kind of `F` (4.10).
+        if matches!(t_.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            let name = t_.name.as_str();
+            if let Ty::Ref(mutable, inner) = t {
+                // `&F` is a closure exactly when `F` is `Fn`, and then it is all three
+                // traits. `&mut F` is one exactly when `F` is `FnMut`, and then it is
+                // `FnMut` and `FnOnce` but never `Fn` (4.10).
+                let (needed, allowed) = if *mutable {
+                    ("FnMut", name != "Fn")
+                } else {
+                    ("Fn", true)
+                };
+                let needed = self.lang_trait(needed);
+                return allowed && self.implements(inner, needed, args, env).is_some();
+            }
+            if let Ty::Adt(id, bargs) = t
+                && self.adts[*id].name == "Box"
+                && let [inner] = &bargs[..]
+            {
+                return self.implements(inner, tr, args, env).is_some();
+            }
+            return matches!(t, Ty::Fn(..))
+                && args
+                    .first()
+                    .is_none_or(|s| s == t || s.any(&mut open) || t.any(&mut open));
         }
         // Mixed operands of a comparison go through impls of the library.
         if let Some(rhs) = args.first()
