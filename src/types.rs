@@ -50,8 +50,13 @@ pub enum Ty {
     /// A number, `bool`, `char`, `void` or a raw pointer: Copy, and it holds no borrow.
     Scalar,
     Str,
-    /// A function type: Copy.
-    Fn,
+    /// A function pointer type: Copy. Its parameters, result and the regions its own
+    /// signature quantifies (an untagged `&` in it stands for every region).
+    Fn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+        quantified: Vec<String>,
+    },
     Ref {
         region: Region,
         mutable: bool,
@@ -97,6 +102,15 @@ impl Ty {
             Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map(f)).collect()),
             Ty::Array(t) => Ty::Array(Box::new(t.map(f))),
             Ty::Slice(t) => Ty::Slice(Box::new(t.map(f))),
+            Ty::Fn {
+                params,
+                ret,
+                quantified,
+            } => Ty::Fn {
+                params: params.iter().map(|t| t.map(f)).collect(),
+                ret: Box::new(ret.map(f)),
+                quantified: quantified.clone(),
+            },
             Ty::Adt {
                 name,
                 regions,
@@ -682,7 +696,31 @@ impl Items {
                 None => Region::Default,
                 Some(r) => named_region(&r.name),
             }),
-            TypeKind::Fn { .. } => Ty::Fn,
+            TypeKind::Fn { params, ret } => {
+                // An untagged `&` in a function type stands for every region: name those
+                // regions and record them as the ones the signature quantifies.
+                let mut quantified = Vec::new();
+                let mut name_regions = |t: &Type| {
+                    self.ty(t, scope).map_regions(&mut |r| match r {
+                        Region::Erased => {
+                            let n = format!("'f{}", quantified.len());
+                            quantified.push(n.clone());
+                            Region::Named(n)
+                        }
+                        r => r.clone(),
+                    })
+                };
+                let params: Vec<Ty> = params.iter().map(&mut name_regions).collect();
+                let ret = match ret {
+                    Some(r) => name_regions(r),
+                    None => Ty::Scalar,
+                };
+                Ty::Fn {
+                    params,
+                    ret: Box::new(ret),
+                    quantified,
+                }
+            }
             TypeKind::Ref {
                 region,
                 mutable,
@@ -819,7 +857,7 @@ impl Items {
     fn copy(&self, ty: &Ty, open: &mut Vec<String>) -> Option<bool> {
         match ty {
             Ty::Unknown | Ty::Var(_) | Ty::Str | Ty::Slice(_) | Ty::Dyn(_) => None,
-            Ty::Never | Ty::Scalar | Ty::Fn => Some(true),
+            Ty::Never | Ty::Scalar | Ty::Fn { .. } => Some(true),
             Ty::Ref { mutable, .. } => Some(!mutable),
             Ty::Tuple(ts) | Ty::Closure(ts) => self.all_copy(ts.iter(), open),
             Ty::Array(t) => self.copy(t, open),
