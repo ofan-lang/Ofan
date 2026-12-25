@@ -36,6 +36,9 @@ pub enum Region {
     Default,
     /// A region of a signature: declared, `self`, or one the rules of 6.4 introduce.
     Named(String),
+    /// A region the nearest enclosing function type quantifies, by its index. It is fresh
+    /// at each call and is never replaced from outside (6.7).
+    Bound(usize),
     /// A region that the borrow stage solves for.
     Var(usize),
 }
@@ -50,12 +53,11 @@ pub enum Ty {
     /// A number, `bool`, `char`, `void` or a raw pointer: Copy, and it holds no borrow.
     Scalar,
     Str,
-    /// A function pointer type: Copy. Its parameters, result and the regions its own
-    /// signature quantifies (an untagged `&` in it stands for every region).
+    /// A function pointer type: Copy. Its parameters and result. The regions it quantifies
+    /// (an untagged `&` in it stands for every region) are `Region::Bound`.
     Fn {
         params: Vec<Ty>,
         ret: Box<Ty>,
-        quantified: Vec<String>,
     },
     Ref {
         region: Region,
@@ -102,14 +104,9 @@ impl Ty {
             Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map(f)).collect()),
             Ty::Array(t) => Ty::Array(Box::new(t.map(f))),
             Ty::Slice(t) => Ty::Slice(Box::new(t.map(f))),
-            Ty::Fn {
-                params,
-                ret,
-                quantified,
-            } => Ty::Fn {
+            Ty::Fn { params, ret } => Ty::Fn {
                 params: params.iter().map(|t| t.map(f)).collect(),
                 ret: Box::new(ret.map(f)),
-                quantified: quantified.clone(),
             },
             Ty::Adt {
                 name,
@@ -125,30 +122,37 @@ impl Ty {
         f(t)
     }
 
-    /// Replaces every region.
+    /// Replaces every region, except the ones a function type quantifies: that type keeps
+    /// its own `Region::Bound` (6.7).
     pub fn map_regions(&self, f: &mut impl FnMut(&Region) -> Region) -> Ty {
-        self.map(&mut |t| match t {
+        match self {
             Ty::Ref {
                 region,
                 mutable,
                 to,
             } => Ty::Ref {
-                region: f(&region),
-                mutable,
-                to,
+                region: f(region),
+                mutable: *mutable,
+                to: Box::new(to.map_regions(f)),
             },
             Ty::Adt {
                 name,
                 regions,
                 args,
             } => Ty::Adt {
-                name,
+                name: name.clone(),
                 regions: regions.iter().map(&mut *f).collect(),
-                args,
+                args: args.iter().map(|a| a.map_regions(f)).collect(),
             },
-            Ty::Dyn(r) => Ty::Dyn(f(&r)),
-            other => other,
-        })
+            Ty::Dyn(r) => Ty::Dyn(f(r)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_regions(f)).collect()),
+            Ty::Array(t) => Ty::Array(Box::new(t.map_regions(f))),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.map_regions(f))),
+            Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map_regions(f)).collect()),
+            // A function type keeps the regions it quantifies.
+            Ty::Fn { .. } => self.clone(),
+            other => other.clone(),
+        }
     }
 
     /// The type without its regions, for a place whose regions are inferred.
@@ -693,38 +697,31 @@ impl Items {
     /// because that type is lowered first and names its own regions.
     fn fn_type(&self, params: &[Type], ret: Option<&Type>, scope: &Scope) -> Ty {
         let raw_ret = ret.map(|r| self.ty(r, scope));
-        let mut inputs: Vec<Region> = Vec::new();
+        let mut next = 0; // the next `Bound` index
+        let mut candidates: Vec<usize> = Vec::new();
         let mut lowered = Vec::new();
         for p in params {
             let mut own = Vec::new();
             let t = self.ty(p, scope).map_regions(&mut |r| match r {
                 Region::Erased => {
-                    let n = format!("'f{}", inputs.len() + own.len());
-                    own.push(Region::Named(n.clone()));
-                    Region::Named(n)
+                    let i = next;
+                    next += 1;
+                    own.push(i);
+                    Region::Bound(i)
                 }
                 // A `dyn` without a tag is no candidate (6.7).
                 Region::Default => Region::Default,
                 r => r.clone(),
             });
-            if ruled_out(&t, raw_ret.clone()) {
-                inputs.extend(own.iter().map(|_| Region::Erased));
-            } else {
-                inputs.extend(own);
+            if !ruled_out(&t, raw_ret.clone()) {
+                candidates.extend(own);
             }
             lowered.push(t.with_dyn_regions(&Region::Static));
         }
-        inputs.retain(|r| *r != Region::Erased);
-        let quantified: Vec<String> = inputs
-            .iter()
-            .filter_map(|r| match r {
-                Region::Named(n) => Some(n.clone()),
-                _ => None,
-            })
-            .collect();
-        let source = match inputs.as_slice() {
-            [one] => one.clone(),
-            _ => Region::Erased,
+        // An untagged `&` in the result takes the single candidate among the inputs (6.4).
+        let source = match candidates.as_slice() {
+            [one] => Region::Bound(*one),
+            _ => Region::Static,
         };
         let ret = match ret {
             None => Ty::Scalar,
@@ -736,7 +733,6 @@ impl Items {
         Ty::Fn {
             params: lowered,
             ret: Box::new(ret.with_dyn_regions(&Region::Static)),
-            quantified,
         }
     }
 
@@ -1023,6 +1019,7 @@ mod tests {
     fn show(t: &Ty) -> String {
         let reg = |r: &Region| match r {
             Region::Named(n) => n.clone(),
+            Region::Bound(i) => format!("'f{i}"),
             Region::Static => "static".to_string(),
             Region::Erased => "_".to_string(),
             _ => "?".to_string(),

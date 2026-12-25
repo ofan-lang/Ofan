@@ -582,6 +582,14 @@ impl Solver<'_> {
                     Region::Var(*next - 1)
                 })
                 .clone(),
+            // A region a function type quantifies: one fresh var per index, per call.
+            Region::Bound(i) => tags
+                .entry(format!("'b{i}"))
+                .or_insert_with(|| {
+                    *next += 1;
+                    Region::Var(*next - 1)
+                })
+                .clone(),
             _ => {
                 *next += 1;
                 Region::Var(*next - 1)
