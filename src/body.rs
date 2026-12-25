@@ -1699,7 +1699,21 @@ impl Lower<'_> {
         expect: Option<&Ty>,
         span: Span,
     ) -> Option<(Operand, Ty)> {
-        let Ty::Fn { params, ret } = self.shallow(&ty) else {
+        // Reach the function pointer type: a value of it, or a parameter whose `Fn`,
+        // `FnMut` or `FnOnce` requirement gives the signature, possibly behind `&` or `Box`.
+        let mut t = self.shallow(&ty);
+        loop {
+            t = match t {
+                Ty::Fn { .. } => break,
+                Ty::Param { name, .. } => self.scope.fns.get(&name).cloned()?,
+                Ty::Ref { to, .. } => self.shallow(&to),
+                Ty::Adt { name, args, .. } if name == "Box" && args.len() == 1 => {
+                    self.shallow(&args[0])
+                }
+                _ => return None,
+            };
+        }
+        let Ty::Fn { params, ret } = t else {
             return None;
         };
         if params.len() != args.len() {

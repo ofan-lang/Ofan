@@ -667,6 +667,30 @@ fn main() {
 }
 
 #[test]
+fn a_call_through_a_requirement_parameter_is_checked() {
+    let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    // `F needs Fn<fn(&str) -> &str>`: the call uses that signature.
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn call<F needs Fn<fn(&str) -> &str>>(f: F) { let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }\nfn main() { call(same); }"
+        ),
+        "a call through `F needs Fn` must be checked"
+    );
+    // Through `f: &F`.
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn h<F needs Fn<fn(&str) -> &str>>(f: &F) { let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }\nfn main() { h(&same); }"
+        ),
+        "a call through `&F` must be checked"
+    );
+    // Valid: the result lives as long as the argument.
+    prints(
+        "fn size(s: &str) -> usize { s.len() }\nfn go<F needs Fn<fn(&str) -> usize>>(f: F) -> usize { let t = String::from(\"temp\"); f(t.as_str()) }\nfn main() { print(go(size)); }",
+        "4",
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

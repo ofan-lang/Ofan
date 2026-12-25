@@ -316,6 +316,9 @@ pub struct Scope {
     /// The trait requirements of each type parameter, by trait name, from `<...>` or the
     /// impl header. Used to resolve a method called on a parameter receiver.
     pub reqs: HashMap<String, Vec<String>>,
+    /// The signature `S` of each parameter with an `Fn`, `FnMut` or `FnOnce<S>` requirement,
+    /// as the function pointer type `S`. Used to check a call through that parameter.
+    pub fns: HashMap<String, Ty>,
     pub self_ty: Option<Ty>,
 }
 
@@ -581,9 +584,37 @@ impl Items {
                     .extend(traits.iter().cloned());
             }
         }
+        // Second pass: the signature `S` of each `Fn/FnMut/FnOnce<S>` requirement, lowered
+        // against the parameters just found.
+        let base = Scope {
+            params: params.clone(),
+            reqs: reqs.clone(),
+            fns: HashMap::new(),
+            self_ty: self_ty.clone(),
+        };
+        let mut fns = HashMap::new();
+        for g in generics.iter().flat_map(|g| g.iter()) {
+            let (names, bounds): (Vec<&Ident>, _) = match g {
+                GenericEntry::Param { name, bounds, .. } => (vec![name], bounds),
+                GenericEntry::Group { names, bounds } => (names.iter().collect(), bounds),
+                GenericEntry::Requirement { ty, bounds } => match &ty.kind {
+                    TypeKind::Path(p) if p.segments.len() == 1 => {
+                        (vec![&p.segments[0].name], bounds)
+                    }
+                    _ => continue,
+                },
+            };
+            if let Some(s) = fn_requirement(bounds) {
+                let ty = self.ty(s, &base);
+                for n in &names {
+                    fns.insert(n.name.clone(), ty.clone());
+                }
+            }
+        }
         Scope {
             params,
             reqs,
+            fns,
             self_ty,
         }
     }
@@ -998,6 +1029,33 @@ fn mentions(bound: &Bound, name: &str) -> bool {
         Bound::Trait { path, .. } => path.segments.last().is_some_and(|s| s.name.name == name),
         Bound::Group { bounds, .. } => bounds.iter().any(|b| mentions(b, name)),
     }
+}
+
+/// The signature `S` of the first `Fn`, `FnMut` or `FnOnce<S>` requirement in a list of
+/// bounds, if any.
+fn fn_requirement(bounds: &[Bound]) -> Option<&Type> {
+    for b in bounds {
+        match b {
+            Bound::Trait { path, .. }
+                if matches!(
+                    path.segments.last().map(|s| s.name.name.as_str()),
+                    Some("Fn" | "FnMut" | "FnOnce")
+                ) =>
+            {
+                let args = path.segments.last()?.args.as_ref()?;
+                if let Some(GenericArg::Type(s)) = args.first() {
+                    return Some(s);
+                }
+            }
+            Bound::Group { bounds, .. } => {
+                if let Some(s) = fn_requirement(bounds) {
+                    return Some(s);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The single-segment trait names a list of bounds names.
