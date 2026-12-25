@@ -410,6 +410,72 @@ fn a_borrow_through_a_trait_bound_receiver_is_checked() {
 }
 
 #[test]
+fn a_trait_call_uses_the_trait_signature_everywhere() {
+    let rejected = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    // A library trait called as `Trait::m(x)` runs.
+    prints(
+        "fn main() { let s = String::from(\"hola\"); let c = Clone::clone(&s); print(c); }",
+        "hola",
+    );
+    // A supertrait method reached through a bound keeps its borrow.
+    assert!(
+        rejected(
+            r#"
+trait Base { fn tag(self) -> &str; }
+trait Ext needs Base { fn more(self) -> i32; }
+struct G { text: String }
+impl Base on G { fn tag(self) -> &str { self.text.as_str() } }
+impl Ext on G { fn more(self) -> i32 { 1 } }
+fn show<T needs Ext>(x: T) { let s; { let k = x; s = k.tag(); } print(s); }
+fn main() { show(G { text = String::from("hi") }); }
+"#
+        ),
+        "a supertrait method borrow must be checked"
+    );
+    // A generic trait method keeps its borrow.
+    assert!(
+        rejected(
+            r#"
+trait Show { fn label<T needs Display>(self, x: T) -> &str; }
+struct G { text: String }
+impl Show on G { fn label<T needs Display>(self, x: T) -> &str { self.text.as_str() } }
+fn run<M needs Show>(m: M) { let s; { let k = m; s = k.label(1); } print(s); }
+fn main() { run(G { text = String::from("hi") }); }
+"#
+        ),
+        "a generic trait method borrow must be checked"
+    );
+    // A requirement written on the impl, not the method, still checks the borrow.
+    assert!(
+        rejected(
+            r#"
+trait Get { fn get(self) -> &str; }
+struct W<T> { text: String, x: T }
+impl<T needs Display> Get on W<T> { fn get(self) -> &str { self.text.as_str() } }
+fn run<M needs Get>(m: M) { let s; { let k = m; s = k.get(); } print(s); }
+fn main() { run(W { text = String::from("hi"), x = 1 }); }
+"#
+        ),
+        "a method whose requirement is on the impl must be checked"
+    );
+    // Two requirements that declare the same method: not chosen (reported as ambiguous).
+    assert!(
+        rejected(
+            r#"
+trait A { fn go(self) -> i32; }
+trait B { fn go(self) -> i32; }
+struct G {}
+impl A on G { fn go(self) -> i32 { 1 } }
+impl B on G { fn go(self) -> i32 { 2 } }
+fn run<T needs A + B>(x: T) -> i32 { x.go() }
+fn main() { print(run(G {})); }
+"#
+        ),
+        "a method named by two requirements must not be chosen"
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"
