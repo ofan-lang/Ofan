@@ -1620,7 +1620,8 @@ impl Lower<'_> {
                     };
                     match self.items.method(&key, &m.name.name) {
                         Lookup::Found(sig) => Some(sig),
-                        _ => None,
+                        // Not written on the type: it may be inherited as a trait default.
+                        _ => self.items.inherited_method(&key, &m.name.name),
                     }
                 });
             if let Some(sig) = sig {

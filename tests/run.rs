@@ -521,6 +521,20 @@ impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
         )),
         "M::mk whose result outlives its argument must be rejected"
     );
+    // `T::get(&g)`: a method inherited as a trait default, named with the type in front.
+    let raw = "trait Raw { fn raw(self) -> &str; fn get(self) -> &str { self.raw() } }\nstruct T { t: String }\nimpl Raw on T { fn raw(self) -> &str { self.t.as_str() } }\n";
+    assert!(
+        rejected(format!(
+            "{raw}fn main() {{ let s; {{ let g = T {{ t = String::from(\"a\") }}; s = T::get(&g); }} print(s); }}"
+        )),
+        "T::get(&g) for an inherited default must be rejected"
+    );
+    prints(
+        &format!(
+            "{raw}fn main() {{ let g = T {{ t = String::from(\"a\") }}; let s = T::get(&g); print(s); }}"
+        ),
+        "a",
+    );
 }
 
 #[test]
