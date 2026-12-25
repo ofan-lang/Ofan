@@ -1777,14 +1777,33 @@ impl Lower<'_> {
             place = place.then(Proj::Deref);
             ty = self.shallow(to);
         }
-        // A receiver whose type is a type parameter: resolve the method through the
-        // parameter's requirements and their supertraits, using the trait's signature (6.3).
-        if let Ty::Param { name: p, .. } = &ty
-            && let Some(sig) = self.trait_method_for_param(p, &name.name)
-            && sig.receiver.is_some()
-            && sig.params.len() == args.len()
+        // A receiver whose type is a type parameter, possibly inside a `Box`: resolve the
+        // method through the parameter's requirements and their supertraits (6.3).
         {
-            return self.call_method(sig, (place, ty.clone(), receiver.span), args, expect, span);
+            let mut p_place = place.clone();
+            let mut p_ty = ty.clone();
+            loop {
+                if let Ty::Param { name: p, .. } = &p_ty
+                    && let Some(sig) = self.trait_method_for_param(p, &name.name)
+                    && sig.receiver.is_some()
+                    && sig.params.len() == args.len()
+                {
+                    return self.call_method(
+                        sig,
+                        (p_place, p_ty, receiver.span),
+                        args,
+                        expect,
+                        span,
+                    );
+                }
+                match &p_ty {
+                    Ty::Adt { name, args: a, .. } if name == "Box" && a.len() == 1 => {
+                        p_place = p_place.then(Proj::Deref);
+                        p_ty = self.shallow(&a[0]);
+                    }
+                    _ => break,
+                }
+            }
         }
         if name.name == "clone" && args.is_empty() && !matches!(ty, Ty::Str) {
             // A clone has the type of the value and shares nothing but the borrows in it.

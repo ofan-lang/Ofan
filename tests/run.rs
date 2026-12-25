@@ -524,6 +524,25 @@ impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
 }
 
 #[test]
+fn a_trait_bound_parameter_inside_a_box_is_checked() {
+    let case = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ show(Box::new(G {{ text = String::from(\"hola\") }})); }}"
+        )
+    };
+    let bad =
+        case("fn show<M needs Message>(mut k: Box<M>) { let s = k.get(); k.reset(); print(s); }");
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a borrow through a parameter in a Box must be checked")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    prints(
+        &case("fn show<M needs Message>(mut k: Box<M>) { let s = k.get(); print(s); k.reset(); }"),
+        "hola",
+    );
+}
+
+#[test]
 fn a_trait_default_method_body_is_checked() {
     let me = |go: &str| {
         format!(
