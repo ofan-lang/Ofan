@@ -119,6 +119,13 @@ fn regions_of(ty: &Ty) -> Vec<Region> {
     out
 }
 
+/// The regions of a type outside the function types in it, with the quantified ones.
+fn all_regions(ty: &Ty) -> Vec<Region> {
+    let mut out = Vec::new();
+    ty.visit_regions(&mut |r| out.push(r.clone()));
+    out
+}
+
 /// Infers the parameters that a type is invariant in: the ones behind a `&mut`, directly
 /// or through another type.
 fn invariant_params(items: &Items) -> HashMap<String, Vec<bool>> {
@@ -448,8 +455,75 @@ impl Solver<'_> {
                     }
                 }
             }
+            (Ty::Fn { .. }, Ty::Fn { .. }) => {
+                self.meets(from, to);
+            }
             _ => {}
         }
+    }
+
+    /// Whether a function of type `given` stands where `asked` is needed: the signatures
+    /// are equal for some choice of the regions that `given` quantifies (6.8).
+    fn meets(&mut self, given: &Ty, asked: &Ty) -> bool {
+        let (Ty::Fn { params: a, ret: x }, Ty::Fn { params: b, ret: y }) = (given, asked) else {
+            return true;
+        };
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for (a, b) in a.iter().zip(b).chain([(&**x, &**y)]) {
+            let (l, r) = (all_regions(a), all_regions(b));
+            if l.len() != r.len() {
+                return true;
+            }
+            left.extend(l);
+            right.extend(r);
+        }
+        let mut chosen: HashMap<usize, Region> = HashMap::new();
+        let mut ok = true;
+        for (l, r) in left.into_iter().zip(right) {
+            let l = match l {
+                Region::Bound(i) => chosen.entry(i).or_insert_with(|| r.clone()).clone(),
+                l => l,
+            };
+            match (&l, &r) {
+                (Region::Bound(_), _) | (_, Region::Bound(_)) => ok &= l == r,
+                _ => {
+                    self.outlives(&l, &r);
+                    self.outlives(&r, &l);
+                }
+            }
+        }
+        ok
+    }
+
+    /// Relates a call through a value. The regions that its type quantifies are new.
+    fn call_value(&mut self, sig: Option<&Ty>, args: &[Operand], to: &Ty) {
+        let held = match (sig, args.first()) {
+            (Some(s), _) => self.fresh(s),
+            (None, Some(Operand::Copy(p))) => self.ty(p),
+            _ => return,
+        };
+        let Ty::Fn { params, ret } = held else {
+            return;
+        };
+        let mut chosen: HashMap<usize, Region> = HashMap::new();
+        let next = &mut self.regions;
+        let mut open = |t: &Ty| {
+            t.open(&mut |i| {
+                chosen
+                    .entry(i)
+                    .or_insert_with(|| {
+                        *next += 1;
+                        Region::Var(*next - 1)
+                    })
+                    .clone()
+            })
+        };
+        let params: Vec<Ty> = params.iter().map(&mut open).collect();
+        let ret = open(&ret);
+        for (op, param) in args[1..].iter().zip(&params) {
+            self.operand_flow(op, param);
+        }
+        self.flow(&ret, to, false);
     }
 
     fn operand_flow(&mut self, op: &Operand, to: &Ty) {
@@ -487,6 +561,13 @@ impl Solver<'_> {
                         self.flow(&item, &to_ty, false);
                     }
                     Rvalue::Call { sig, types, args } => self.call(sig, types, args, &to_ty),
+                    Rvalue::CallValue { sig, args } => {
+                        self.call_value(sig.as_ref(), args, &to_ty);
+                    }
+                    Rvalue::Function(ty) => {
+                        let ty = self.instantiate(ty, &HashMap::new(), &mut HashMap::new());
+                        self.flow(&ty, &to_ty, false);
+                    }
                     Rvalue::Other(_) => {}
                 }
             }
@@ -543,7 +624,7 @@ impl Solver<'_> {
     /// regions for the ones it declares.
     fn call(&mut self, sig: &Sig, types: &[Ty], args: &[Operand], to: &Ty) {
         let mut tags = HashMap::new();
-        let types = sig
+        let types: HashMap<String, Ty> = sig
             .type_params
             .iter()
             .cloned()
@@ -562,6 +643,12 @@ impl Solver<'_> {
             let param = self.instantiate(param, &types, &mut tags);
             self.operand_flow(op, &param);
         }
+        for (p, asked) in &sig.fn_reqs {
+            let asked = self.instantiate(asked, &types, &mut tags);
+            if let Some(given) = types.get(p) {
+                self.meets(&given.clone(), &asked);
+            }
+        }
         let ret = self.instantiate(&sig.ret, &types, &mut tags);
         self.flow(&ret, to, false);
     }
@@ -577,14 +664,6 @@ impl Solver<'_> {
             Region::Static => Region::Var(0),
             Region::Named(n) => tags
                 .entry(n.clone())
-                .or_insert_with(|| {
-                    *next += 1;
-                    Region::Var(*next - 1)
-                })
-                .clone(),
-            // A region a function type quantifies: one fresh var per index, per call.
-            Region::Bound(i) => tags
-                .entry(format!("'b{i}"))
                 .or_insert_with(|| {
                     *next += 1;
                     Region::Var(*next - 1)

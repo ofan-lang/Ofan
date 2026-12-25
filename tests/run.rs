@@ -667,6 +667,33 @@ fn main() {
 }
 
 #[test]
+fn a_generic_result_through_a_function_value_is_checked() {
+    let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn apply<T, U, F needs Fn<fn(T) -> U>>(f: F, x: T) -> U { f(x) }\nfn main() { let k; { let t = String::from(\"temp\"); k = apply(same, t.as_str()); } print(k); }"
+        ),
+        "apply must be rejected"
+    );
+    assert!(
+        rejects(
+            "fn put<r1>(f: fn(&r1 str) -> &static str, a: &r1 str) -> &static str { let t = String::from(\"temp\"); f(t.as_str()) }\nfn same(s: &str) -> &str { s }\nfn main() { print(put(same, \"a\")); }"
+        ),
+        "put must be rejected"
+    );
+    assert!(
+        rejects(
+            "fn pick(v: &mut Vec<i32>) -> &mut i32 { &mut v[0] }\nfn main() { let mut v = Vec::from([1, 2]); let f = pick; let a = f(&mut v); let b = f(&mut v); *a += 1; *b += 1; }"
+        ),
+        "two live &mut results must be rejected"
+    );
+    prints(
+        "fn id(s: &str) -> &str { s }\nfn main() { let f = id; let a = String::from(\"long\"); print(f(a.as_str())); { let b = String::from(\"x\"); print(f(b.as_str())); } }",
+        "long\nx",
+    );
+}
+
+#[test]
 fn a_call_through_a_requirement_parameter_is_checked() {
     let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
     // `F needs Fn<fn(&str) -> &str>`: the call uses that signature.

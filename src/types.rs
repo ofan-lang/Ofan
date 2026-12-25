@@ -36,8 +36,7 @@ pub enum Region {
     Default,
     /// A region of a signature: declared, `self`, or one the rules of 6.4 introduce.
     Named(String),
-    /// A region the nearest enclosing function type quantifies, by its index. It is fresh
-    /// at each call and is never replaced from outside (6.7).
+    /// A region that the closest function type around it quantifies, by position.
     Bound(usize),
     /// A region that the borrow stage solves for.
     Var(usize),
@@ -53,8 +52,8 @@ pub enum Ty {
     /// A number, `bool`, `char`, `void` or a raw pointer: Copy, and it holds no borrow.
     Scalar,
     Str,
-    /// A function pointer type: Copy. Its parameters and result. The regions it quantifies
-    /// (an untagged `&` in it stands for every region) are `Region::Bound`.
+    /// A function pointer type: Copy. Its parameters, result and the regions its own
+    /// signature quantifies (an untagged `&` in it stands for every region).
     Fn {
         params: Vec<Ty>,
         ret: Box<Ty>,
@@ -122,19 +121,67 @@ impl Ty {
         f(t)
     }
 
-    /// Replaces every region, except the ones a function type quantifies: that type keeps
-    /// its own `Region::Bound` (6.7).
+    /// Replaces every region.
     pub fn map_regions(&self, f: &mut impl FnMut(&Region) -> Region) -> Ty {
-        match self {
+        self.map_every_region(&mut |r| match r {
+            Region::Bound(_) => r.clone(),
+            _ => f(r),
+        })
+    }
+
+    fn map_every_region(&self, f: &mut impl FnMut(&Region) -> Region) -> Ty {
+        self.map(&mut |t| match t {
             Ty::Ref {
                 region,
                 mutable,
                 to,
             } => Ty::Ref {
-                region: f(region),
-                mutable: *mutable,
-                to: Box::new(to.map_regions(f)),
+                region: f(&region),
+                mutable,
+                to,
             },
+            Ty::Adt {
+                name,
+                regions,
+                args,
+            } => Ty::Adt {
+                name,
+                regions: regions.iter().map(&mut *f).collect(),
+                args,
+            },
+            Ty::Dyn(r) => Ty::Dyn(f(&r)),
+            other => other,
+        })
+    }
+
+    /// Replaces the regions that this function type quantifies. A function type inside it
+    /// quantifies its own.
+    pub fn open(&self, f: &mut impl FnMut(usize) -> Region) -> Ty {
+        let mut on = |r: &Region| match r {
+            Region::Bound(i) => f(*i),
+            r => r.clone(),
+        };
+        self.open_with(&mut on)
+    }
+
+    pub fn visit_regions(&self, f: &mut impl FnMut(&Region)) {
+        self.open_with(&mut |r| {
+            f(r);
+            r.clone()
+        });
+    }
+
+    fn open_with(&self, f: &mut impl FnMut(&Region) -> Region) -> Ty {
+        match self {
+            Ty::Ref {
+                region,
+                mutable,
+                to,
+            } => Ty::reference(f(region), *mutable, to.open_with(f)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.open_with(f)).collect()),
+            Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.open_with(f)).collect()),
+            Ty::Array(t) => Ty::Array(Box::new(t.open_with(f))),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.open_with(f))),
             Ty::Adt {
                 name,
                 regions,
@@ -142,15 +189,9 @@ impl Ty {
             } => Ty::Adt {
                 name: name.clone(),
                 regions: regions.iter().map(&mut *f).collect(),
-                args: args.iter().map(|a| a.map_regions(f)).collect(),
+                args: args.iter().map(|t| t.open_with(f)).collect(),
             },
             Ty::Dyn(r) => Ty::Dyn(f(r)),
-            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_regions(f)).collect()),
-            Ty::Array(t) => Ty::Array(Box::new(t.map_regions(f))),
-            Ty::Slice(t) => Ty::Slice(Box::new(t.map_regions(f))),
-            Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map_regions(f)).collect()),
-            // A function type keeps the regions it quantifies.
-            Ty::Fn { .. } => self.clone(),
             other => other.clone(),
         }
     }
@@ -247,34 +288,42 @@ pub struct Sig {
     pub receiver: Option<(SelfMode, Ty)>,
     pub params: Vec<Ty>,
     pub ret: Ty,
+    /// The signature that each parameter with an `Fn` requirement must meet.
+    pub fn_reqs: HashMap<String, Ty>,
 }
 
 impl Sig {
-    /// The function pointer type of this function used as a value. Its named regions become
-    /// the ones it quantifies (`Region::Bound`). A generic function or a method has no such
-    /// type yet.
+    /// The type of the function used as a value: it quantifies every region of its own.
     pub fn as_value(&self) -> Option<Ty> {
-        if !self.type_params.is_empty() || self.receiver.is_some() {
+        // `type_params` holds the region parameters too, and those are quantified.
+        let mut regions = HashSet::new();
+        for t in self.params.iter().chain([&self.ret]) {
+            t.map_regions(&mut |r| {
+                if let Region::Named(n) = r {
+                    regions.insert(n.clone());
+                }
+                r.clone()
+            });
+        }
+        if self.receiver.is_some() || !self.type_params.iter().all(|p| regions.contains(p)) {
             return None;
         }
-        let mut order: Vec<String> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         let mut bind = |t: &Ty| {
-            t.map_regions(&mut |r| match r {
+            t.open_with(&mut |r| match r {
                 Region::Named(n) => {
-                    let i = order.iter().position(|x| x == n).unwrap_or_else(|| {
-                        order.push(n.clone());
-                        order.len() - 1
+                    let i = names.iter().position(|m| m == n).unwrap_or_else(|| {
+                        names.push(n.clone());
+                        names.len() - 1
                     });
                     Region::Bound(i)
                 }
                 r => r.clone(),
             })
         };
-        let params = self.params.iter().map(&mut bind).collect();
-        let ret = bind(&self.ret);
         Some(Ty::Fn {
-            params,
-            ret: Box::new(ret),
+            params: self.params.iter().map(&mut bind).collect(),
+            ret: Box::new(bind(&self.ret)),
         })
     }
 }
@@ -316,8 +365,7 @@ pub struct Scope {
     /// The trait requirements of each type parameter, by trait name, from `<...>` or the
     /// impl header. Used to resolve a method called on a parameter receiver.
     pub reqs: HashMap<String, Vec<String>>,
-    /// The signature `S` of each parameter with an `Fn`, `FnMut` or `FnOnce<S>` requirement,
-    /// as the function pointer type `S`. Used to check a call through that parameter.
+    /// The signature `S` of a parameter that needs `Fn<S>`, `FnMut<S>` or `FnOnce<S>`.
     pub fns: HashMap<String, Ty>,
     pub self_ty: Option<Ty>,
 }
@@ -558,6 +606,7 @@ impl Items {
     pub fn scope(&self, generics: &[&[GenericEntry]], self_ty: Option<Ty>) -> Scope {
         let mut params: HashMap<String, Option<bool>> = HashMap::new();
         let mut reqs: HashMap<String, Vec<String>> = HashMap::new();
+        let mut written: Vec<(String, &Type)> = Vec::new();
         for g in generics.iter().flat_map(|g| g.iter()) {
             let (names, bounds): (Vec<&Ident>, _) = match g {
                 GenericEntry::Param { name, bounds, .. } => (vec![name], bounds),
@@ -571,7 +620,9 @@ impl Items {
             };
             let copy = self.bounds_imply_copy(bounds);
             let traits = trait_names(bounds);
+            let signature = fn_signature(bounds);
             for n in names {
+                written.extend(signature.map(|t| (n.name.clone(), t)));
                 let old = params.get(&n.name).copied().unwrap_or(Some(false));
                 let both = match (old, copy) {
                     (Some(true), _) | (_, Some(true)) => Some(true),
@@ -584,39 +635,17 @@ impl Items {
                     .extend(traits.iter().cloned());
             }
         }
-        // Second pass: the signature `S` of each `Fn/FnMut/FnOnce<S>` requirement, lowered
-        // against the parameters just found.
-        let base = Scope {
-            params: params.clone(),
-            reqs: reqs.clone(),
-            fns: HashMap::new(),
-            self_ty: self_ty.clone(),
-        };
-        let mut fns = HashMap::new();
-        for g in generics.iter().flat_map(|g| g.iter()) {
-            let (names, bounds): (Vec<&Ident>, _) = match g {
-                GenericEntry::Param { name, bounds, .. } => (vec![name], bounds),
-                GenericEntry::Group { names, bounds } => (names.iter().collect(), bounds),
-                GenericEntry::Requirement { ty, bounds } => match &ty.kind {
-                    TypeKind::Path(p) if p.segments.len() == 1 => {
-                        (vec![&p.segments[0].name], bounds)
-                    }
-                    _ => continue,
-                },
-            };
-            if let Some(s) = fn_requirement(bounds) {
-                let ty = self.ty(s, &base);
-                for n in &names {
-                    fns.insert(n.name.clone(), ty.clone());
-                }
-            }
-        }
-        Scope {
+        let mut scope = Scope {
             params,
             reqs,
-            fns,
+            fns: HashMap::new(),
             self_ty,
+        };
+        for (n, t) in written {
+            let ty = self.ty(t, &scope);
+            scope.fns.insert(n, ty);
         }
+        scope
     }
 
     /// The scope of a default method's body in a trait: `Self` is a parameter whose
@@ -745,6 +774,7 @@ impl Items {
             receiver,
             params,
             ret,
+            fn_reqs: scope.fns.clone(),
         }
     }
 
@@ -758,31 +788,31 @@ impl Items {
     /// because that type is lowered first and names its own regions.
     fn fn_type(&self, params: &[Type], ret: Option<&Type>, scope: &Scope) -> Ty {
         let raw_ret = ret.map(|r| self.ty(r, scope));
-        let mut next = 0; // the next `Bound` index
-        let mut candidates: Vec<usize> = Vec::new();
+        let mut inputs: Vec<Region> = Vec::new();
         let mut lowered = Vec::new();
         for p in params {
             let mut own = Vec::new();
             let t = self.ty(p, scope).map_regions(&mut |r| match r {
                 Region::Erased => {
-                    let i = next;
-                    next += 1;
-                    own.push(i);
-                    Region::Bound(i)
+                    let r = Region::Bound(inputs.len() + own.len());
+                    own.push(r.clone());
+                    r
                 }
                 // A `dyn` without a tag is no candidate (6.7).
                 Region::Default => Region::Default,
                 r => r.clone(),
             });
-            if !ruled_out(&t, raw_ret.clone()) {
-                candidates.extend(own);
+            if ruled_out(&t, raw_ret.clone()) {
+                inputs.extend(own.iter().map(|_| Region::Erased));
+            } else {
+                inputs.extend(own);
             }
             lowered.push(t.with_dyn_regions(&Region::Static));
         }
-        // An untagged `&` in the result takes the single candidate among the inputs (6.4).
-        let source = match candidates.as_slice() {
-            [one] => Region::Bound(*one),
-            _ => Region::Static,
+        inputs.retain(|r| *r != Region::Erased);
+        let source = match inputs.as_slice() {
+            [one] => one.clone(),
+            _ => Region::Erased,
         };
         let ret = match ret {
             None => Ty::Scalar,
@@ -1031,33 +1061,6 @@ fn mentions(bound: &Bound, name: &str) -> bool {
     }
 }
 
-/// The signature `S` of the first `Fn`, `FnMut` or `FnOnce<S>` requirement in a list of
-/// bounds, if any.
-fn fn_requirement(bounds: &[Bound]) -> Option<&Type> {
-    for b in bounds {
-        match b {
-            Bound::Trait { path, .. }
-                if matches!(
-                    path.segments.last().map(|s| s.name.name.as_str()),
-                    Some("Fn" | "FnMut" | "FnOnce")
-                ) =>
-            {
-                let args = path.segments.last()?.args.as_ref()?;
-                if let Some(GenericArg::Type(s)) = args.first() {
-                    return Some(s);
-                }
-            }
-            Bound::Group { bounds, .. } => {
-                if let Some(s) = fn_requirement(bounds) {
-                    return Some(s);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// The single-segment trait names a list of bounds names.
 fn trait_names(bounds: &[Bound]) -> Vec<String> {
     let mut out = Vec::new();
@@ -1071,6 +1074,22 @@ fn trait_names(bounds: &[Bound]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The function type that a requirement on `Fn`, `FnMut` or `FnOnce` names.
+fn fn_signature(bounds: &[Bound]) -> Option<&Type> {
+    bounds.iter().find_map(|b| match b {
+        Bound::Group { bounds, .. } => fn_signature(bounds),
+        Bound::Trait { path, .. } => match path.segments.as_slice() {
+            [s] if matches!(s.name.name.as_str(), "Fn" | "FnMut" | "FnOnce") => {
+                match s.args.as_deref() {
+                    Some([GenericArg::Type(t)]) => Some(t),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+    })
 }
 
 fn is_plain_trait(name: &str) -> bool {

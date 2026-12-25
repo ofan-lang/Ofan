@@ -103,6 +103,14 @@ pub enum Rvalue {
         /// The receiver comes first.
         args: Vec<Operand>,
     },
+    /// A call through a value with a function type. The value comes first in `args`.
+    CallValue {
+        /// The signature, when it comes from a requirement and not from the type of the value.
+        sig: Option<Ty>,
+        args: Vec<Operand>,
+    },
+    /// A named function used as a value.
+    Function(Ty),
     /// A struct, variant, tuple or array value. Each part goes into the named field, or
     /// into an element.
     Make(Vec<(Proj, Operand)>),
@@ -1144,12 +1152,17 @@ impl Lower<'_> {
                     let (place, ty) = self.place(e);
                     self.read(place, ty)
                 }
-                // A function with a name used as a value: its function pointer type.
                 [seg]
-                    if let Some(sig) = self.items.fns.get(&seg.name.name)
-                        && let Some(ty) = sig.as_value() =>
+                    if self
+                        .items
+                        .fns
+                        .get(&seg.name.name)
+                        .is_some_and(|s| s.as_value().is_some()) =>
                 {
-                    (Operand::Const, ty)
+                    let ty = self.items.fns[&seg.name.name]
+                        .as_value()
+                        .expect("it is a value");
+                    self.result(Rvalue::Function(ty.clone()), ty, span)
                 }
                 _ => self.unit_variant(p),
             },
@@ -1590,9 +1603,10 @@ impl Lower<'_> {
         span: Span,
     ) -> (Operand, Ty) {
         let ExprKind::Path(path) = &callee.kind else {
-            // A call through a field, an index, a dereference: a function-pointer value.
             let (place, ty) = self.place(callee);
-            if let Some(r) = self.call_value(place.clone(), ty, args, callee.span, expect, span) {
+            if let Some(p) = &place
+                && let Some(r) = self.call_value(p.clone(), &ty, args, span)
+            {
                 return r;
             }
             self.lost(place, callee.span);
@@ -1601,9 +1615,8 @@ impl Lower<'_> {
         if let [seg] = path.segments.as_slice()
             && let Some(p) = self.lookup(&seg.name.name)
         {
-            // A call through a variable or an alias whose type is a function pointer.
             let ty = self.place_ty(&p);
-            if let Some(r) = self.call_value(Some(p.clone()), ty, args, callee.span, expect, span) {
+            if let Some(r) = self.call_value(p.clone(), &ty, args, span) {
                 return r;
             }
             return self.unknown_call(args, vec![Operand::Peek(p.local)], span);
@@ -1687,51 +1700,38 @@ impl Lower<'_> {
         self.unknown_call(args, Vec::new(), span)
     }
 
-    /// A call of a value whose type is a function pointer: checked like a direct call, with
-    /// the regions the signature quantifies fresh at this call. `None` when the value's type
-    /// is not a known function pointer.
+    /// A call through a variable, a field, an element or a parameter (6.8). The regions that
+    /// the signature quantifies are chosen again at each call, by the borrow stage.
     fn call_value(
         &mut self,
-        place: Option<Place>,
-        ty: Ty,
+        place: Place,
+        ty: &Ty,
         args: &[Expr],
-        cspan: Span,
-        expect: Option<&Ty>,
         span: Span,
     ) -> Option<(Operand, Ty)> {
-        // Reach the function pointer type: a value of it, or a parameter whose `Fn`,
-        // `FnMut` or `FnOnce` requirement gives the signature, possibly behind `&` or `Box`.
-        let mut t = self.shallow(&ty);
-        loop {
-            t = match t {
-                Ty::Fn { .. } => break,
-                Ty::Param { name, .. } => self.scope.fns.get(&name).cloned()?,
-                Ty::Ref { to, .. } => self.shallow(&to),
-                Ty::Adt { name, args, .. } if name == "Box" && args.len() == 1 => {
-                    self.shallow(&args[0])
-                }
-                _ => return None,
-            };
-        }
-        let Ty::Fn { params, ret } = t else {
+        let known = |t: &Ty| matches!(t, Ty::Fn { .. } | Ty::Param { .. });
+        let (place, ty) = self.autoderef(place, ty.clone(), known);
+        let place = place?;
+        let (sig, held) = match &ty {
+            Ty::Fn { .. } => (None, ty.clone()),
+            Ty::Param { name, .. } => {
+                let sig = self.scope.fns.get(name)?.clone();
+                (Some(sig.clone()), sig)
+            }
+            _ => return None,
+        };
+        let Ty::Fn { params, ret } = held else {
             return None;
         };
         if params.len() != args.len() {
             return None;
         }
-        // The function value is read; it is Copy and holds no borrow.
-        if let Some(p) = place {
-            self.emit(StmtKind::Read(p), cspan);
+        let mut ops = vec![Operand::Copy(place)];
+        for (a, t) in args.iter().zip(&params) {
+            ops.push(self.argument(a, &t.open(&mut |_| Region::Erased)));
         }
-        let sig = Rc::new(Sig {
-            name: "the function".to_string(),
-            owner: None,
-            type_params: Vec::new(),
-            receiver: None,
-            params,
-            ret: *ret,
-        });
-        Some(self.known_call(sig, Vec::new(), Vec::new(), args, expect, span))
+        let ret = ret.open(&mut |_| Region::Erased);
+        Some(self.result(Rvalue::CallValue { sig, args: ops }, ret, span))
     }
 
     fn known_call(
@@ -1768,6 +1768,20 @@ impl Lower<'_> {
                 moved.clone_from(&lends);
             }
             ops.push(op);
+        }
+        for (p, wanted) in &sig.fn_reqs {
+            // The function given for `F` fixes what its requirement leaves open.
+            let given = map.get(p).map(|t| self.shallow(t));
+            if let (Some(Ty::Fn { params: a, ret: x }), Ty::Fn { params: b, ret: y }) =
+                (given, wanted.subst(&map, &none))
+                && a.len() == b.len()
+            {
+                let open = |t: &Ty| t.open(&mut |_| Region::Erased);
+                for (a, b) in a.iter().zip(&b) {
+                    self.unify(&open(a), &open(b));
+                }
+                self.unify(&open(&x), &open(&y));
+            }
         }
         let ret = sig.ret.subst(&map, &none);
         if let Some(e) = expect
@@ -2424,9 +2438,11 @@ pub fn operands(kind: &StmtKind) -> Vec<&Operand> {
     match kind {
         StmtKind::Assign(_, rv) => match rv {
             Rvalue::Use(op) => vec![op],
-            Rvalue::Call { args, .. } | Rvalue::Other(args) => args.iter().collect(),
+            Rvalue::Call { args, .. } | Rvalue::CallValue { args, .. } | Rvalue::Other(args) => {
+                args.iter().collect()
+            }
             Rvalue::Make(parts) => parts.iter().map(|(_, op)| op).collect(),
-            Rvalue::Borrow(..) | Rvalue::Next(_) => Vec::new(),
+            Rvalue::Borrow(..) | Rvalue::Next(_) | Rvalue::Function(_) => Vec::new(),
         },
         _ => Vec::new(),
     }
@@ -2446,11 +2462,13 @@ fn places_mut(kind: &mut StmtKind) -> Vec<&mut Place> {
             match rv {
                 Rvalue::Use(op) => out.extend(of(op)),
                 Rvalue::Borrow(_, p) => out.push(p),
-                Rvalue::Call { args, .. } | Rvalue::Other(args) => {
+                Rvalue::Call { args, .. }
+                | Rvalue::CallValue { args, .. }
+                | Rvalue::Other(args) => {
                     out.extend(args.iter_mut().filter_map(of));
                 }
                 Rvalue::Make(parts) => out.extend(parts.iter_mut().filter_map(|(_, op)| of(op))),
-                Rvalue::Next(_) => {}
+                Rvalue::Next(_) | Rvalue::Function(_) => {}
             }
             out
         }
