@@ -1592,65 +1592,71 @@ impl Lower<'_> {
             }
             return self.result(Rvalue::Make(parts), ty, span);
         }
-        // `Trait::m(x)` uses the trait's signature, with the first argument as the receiver
-        // (6.3, 6.4). The result then borrows from its source like a direct call.
-        if let [t, f] = path.segments.as_slice()
-            && let Some(sig) = self
+        // `Head::m(args)`: the signature comes from a trait, a type parameter's
+        // requirements, or the concrete type. The result is checked like a method call,
+        // with the first argument as the receiver (6.3, 6.4).
+        if let [head, m] = path.segments.as_slice() {
+            let sig = self
                 .items
                 .trait_methods
-                .get(&(t.name.name.clone(), f.name.name.clone()))
+                .get(&(head.name.name.clone(), m.name.name.clone()))
                 .cloned()
-        {
-            if sig.receiver.is_some() {
-                if let Some((first, rest)) = args.split_first()
-                    && rest.len() == sig.params.len()
-                    && let (Some(place), ty) = self.place(first)
-                {
-                    let mut place = place;
-                    let mut ty = self.shallow(&ty);
-                    while let Ty::Ref { to, .. } = &ty {
-                        place = place.then(Proj::Deref);
-                        ty = self.shallow(to);
+                .or_else(|| self.trait_method_for_param(&head.name.name, &m.name.name))
+                .or_else(|| {
+                    let key = match head.name.name.as_str() {
+                        "Self" => self.scope.self_ty.as_ref().and_then(type_key)?,
+                        n => n.to_string(),
+                    };
+                    match self.items.method(&key, &m.name.name) {
+                        Lookup::Found(sig) => Some(sig),
+                        _ => None,
                     }
-                    return self.call_method(sig, (place, ty, first.span), rest, expect, span);
+                });
+            if let Some(sig) = sig {
+                if sig.receiver.is_some() {
+                    return self.call_with_receiver(sig, args, expect, span);
                 }
-                return self.unknown_call(args, Vec::new(), span);
-            }
-            if sig.params.len() == args.len() {
-                let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
-                return self.known_call(sig, types, Vec::new(), args, expect, span);
+                if sig.params.len() == args.len() {
+                    let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
+                    return self.known_call(sig, types, Vec::new(), args, expect, span);
+                }
             }
         }
         let sig = match path.segments.as_slice() {
             [f] => self.items.fns.get(&f.name.name).cloned(),
-            [t, f] => {
-                let key = match t.name.name.as_str() {
-                    "Self" => self.scope.self_ty.as_ref().and_then(type_key),
-                    n => Some(n.to_string()),
-                };
-                match key.map(|k| self.items.method(&k, &f.name.name)) {
-                    Some(Lookup::Found(sig)) => Some(sig),
-                    _ => None,
-                }
-            }
             _ => None,
         };
         match sig {
-            // `Type::method(x)` borrows `x` as the method needs (6.3), which the model
-            // leaves open.
             Some(sig) if sig.receiver.is_none() && sig.params.len() == args.len() => {
                 let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
                 self.known_call(sig, types, Vec::new(), args, expect, span)
             }
-            Some(sig) if sig.receiver.is_some() => {
-                for a in args {
-                    let (place, _) = self.place(a);
-                    self.lost(place, a.span);
-                }
-                self.result(Rvalue::Other(Vec::new()), Ty::Unknown, span)
-            }
             _ => self.unknown_call(args, Vec::new(), span),
         }
+    }
+
+    /// A call that names its method explicitly (`Head::m(x, ..)`): the first argument is the
+    /// receiver, borrowed as the signature says, and the result checked like a method call.
+    fn call_with_receiver(
+        &mut self,
+        sig: Rc<Sig>,
+        args: &[Expr],
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> (Operand, Ty) {
+        if let Some((first, rest)) = args.split_first()
+            && rest.len() == sig.params.len()
+            && let (Some(place), ty) = self.place(first)
+        {
+            let mut place = place;
+            let mut ty = self.shallow(&ty);
+            while let Ty::Ref { to, .. } = &ty {
+                place = place.then(Proj::Deref);
+                ty = self.shallow(to);
+            }
+            return self.call_method(sig, (place, ty, first.span), rest, expect, span);
+        }
+        self.unknown_call(args, Vec::new(), span)
     }
 
     fn known_call(

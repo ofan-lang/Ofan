@@ -487,6 +487,43 @@ fn main() { print(run(G {})); }
 }
 
 #[test]
+fn a_method_named_with_the_type_in_front_is_checked() {
+    let rejected = |src: String| matches!(execute(&src).0, Ended::Rejected(_));
+    // `G::get(&g)` on a concrete type.
+    assert!(
+        rejected(format!(
+            "{TRAIT_MESSAGE}fn main() {{ let s; {{ let g = G {{ text = String::from(\"hola\") }}; s = G::get(&g); }} print(s); }}"
+        )),
+        "G::get(&g) that outlives its source must be rejected"
+    );
+    prints(
+        &format!(
+            "{TRAIT_MESSAGE}fn main() {{ let g = G {{ text = String::from(\"hola\") }}; let s = G::get(&g); print(s); }}"
+        ),
+        "hola",
+    );
+    // `M::get(&k)` on a trait-bound parameter.
+    assert!(
+        rejected(format!(
+            "{TRAIT_MESSAGE}fn show<M needs Message>(m: M) {{ let s; {{ let k = m; s = M::get(&k); }} print(s); }}\nfn main() {{ show(G {{ text = String::from(\"hola\") }}); }}"
+        )),
+        "M::get(&k) that outlives its source must be rejected"
+    );
+    // `M::mk(..)`: an associated function with no receiver, through a parameter.
+    let mk = r#"
+trait Mk { fn mk<r>(s: &r str) -> &r str; }
+struct N { n: i32 }
+impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
+"#;
+    assert!(
+        rejected(format!(
+            "{mk}fn f<M needs Mk>(m: M) {{ let s; {{ let t = String::from(\"t\"); s = M::mk(t.as_str()); }} print(s); }}\nfn main() {{ f(N {{ n = 1 }}); }}"
+        )),
+        "M::mk whose result outlives its argument must be rejected"
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"
