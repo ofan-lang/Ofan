@@ -445,6 +445,36 @@ pub fn written(ty: &Type) -> Option<String> {
             Some(format!("({})", parts?.join(", ")))
         }
         TypeKind::Slice(t) => Some(format!("[{}]", written(t)?)),
+        TypeKind::Array { len, elem } => {
+            let ExprKind::Lit(Lit::Int { text, .. }) = &len.kind else {
+                return None;
+            };
+            Some(format!("[{text} of {}]", written(elem)?))
+        }
+        TypeKind::RawPtr { mutable, ty } => {
+            let m = if *mutable { "mut " } else { "" };
+            Some(format!("*{m}{}", written(ty)?))
+        }
+        TypeKind::Dyn { region, bounds } => {
+            let tag = match region {
+                Some(r) => format!("{} ", r.name),
+                None => String::new(),
+            };
+            let mut names = Vec::new();
+            for b in bounds {
+                let Bound::Trait { path, bindings } = b else {
+                    return None;
+                };
+                if !bindings.is_empty() {
+                    return None;
+                }
+                names.push(written(&Type {
+                    kind: TypeKind::Path(path.clone()),
+                    span: ty.span,
+                })?);
+            }
+            Some(format!("dyn {tag}{}", names.join(" + ")))
+        }
         TypeKind::Fn { params, ret } => {
             let ps: Option<Vec<String>> = params.iter().map(written).collect();
             let r = match ret {

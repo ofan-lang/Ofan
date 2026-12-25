@@ -667,6 +667,59 @@ fn main() {
 }
 
 #[test]
+fn the_requirement_error_distinguishes_the_static_case() {
+    let msg = |src: &str| match execute(src).0 {
+        Ended::Rejected(d) => (d[0].message.clone(), d[0].help.clone()),
+        e => panic!("want reject: {e:?}"),
+    };
+    // 027d: meeting the signature forces the borrow to `static`; the d-message, general help.
+    assert_eq!(
+        msg(
+            "fn same<r1>(s: &r1 str) -> &r1 str { s }\nfn call<r1, F needs Fn<fn(&r1 str) -> &static str>>(f: F, s: &r1 str) -> &static str { f(s) }\nfn main() { let k; { let t = String::from(\"temp\"); k = call(same, t.as_str()); } print(k); }"
+        ),
+        (
+            "`same` is `fn(&r1 str) -> &r1 str`, but `fn(&r1 str) -> &static str` is needed here"
+                .to_string(),
+            Some("pass a function with that signature".to_string())
+        )
+    );
+    // or_else: the result is longer and the rest is equal, so a closure would work.
+    assert_eq!(
+        msg(
+            "fn hi() -> &static str { \"hi\" }\nfn or_else<r1, F needs FnOnce<fn() -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f() } }\nfn main() { let l = String::from(\"x\"); let o: Option<&str> = if l.len() > 9 { Some(l.as_str()) } else { None }; print(or_else(o, hi)); }"
+        ),
+        (
+            "`hi` is `fn() -> &static str`, but `fn() -> &r1 str` is needed here".to_string(),
+            Some("wrap it: `fn() { hi() }`".to_string())
+        )
+    );
+    // The wrap help names the parameters.
+    assert_eq!(
+        msg("fn tag(n: i32) -> &static str { \"t\" }\nfn pick<r1, F needs FnOnce<fn(i32) -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f(1) } }\nfn main() { let l = String::from(\"x\"); let o: Option<&str> = if l.len() > 9 { Some(l.as_str()) } else { None }; print(pick(o, tag)); }").1,
+        Some("wrap it: `fn(a) { tag(a) }`".to_string())
+    );
+    // The error fires even with no name on one side (two chained conversions) or an array.
+    assert_eq!(
+        msg("fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f: fn(&static str) -> &static str = keep; let g: fn(&str) -> &static str = f; let t = String::from(\"temp\"); k = g(t.as_str()); } print(k); }").0,
+        "this function is `fn(&static str) -> &static str`, but `fn(&str) -> &static str` is needed here"
+    );
+    assert_eq!(
+        msg("fn keep(s: [1 of &static str]) -> &static str { s[0] }\nfn main() { let k; { let f: fn([1 of &str]) -> &static str = keep; let t = String::from(\"temp\"); k = f([t.as_str()]); } print(k); }").0,
+        "`keep` is `fn([1 of &static str]) -> &static str`, but `fn([1 of &str]) -> &static str` is needed here"
+    );
+    // 027a asks for `static` by itself: its own message stays.
+    assert_eq!(
+        msg("fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f = keep; let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }").0,
+        "`t` is destroyed when `main` returns, and the result still borrows it"
+    );
+    // The same signature, but with a region that may be `static`, is valid.
+    prints(
+        "fn hi() -> &static str { \"hi\" }\nfn or_else<r1, F needs FnOnce<fn() -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f() } }\nfn main() { print(or_else(None, hi)); }",
+        "hi",
+    );
+}
+
+#[test]
 fn a_function_that_does_not_meet_a_requirement_names_both_signatures() {
     let src = "fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f: fn(&str) -> &static str = keep; let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }";
     let Ended::Rejected(d) = execute(src).0 else {

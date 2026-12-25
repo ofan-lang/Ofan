@@ -10,13 +10,14 @@
 //! each use of a place is checked against the borrows in force there.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use crate::body::{
     Access, Body, LocalId, LocalKind, Operand, Place, Point, Proj, RESULT, Rvalue, Stmt, StmtKind,
     next_item, operands, project,
 };
 use crate::diag::{Diagnostic, Span, line_col};
-use crate::types::{Items, Region, SelfMode, Sig, Ty};
+use crate::types::{Items, Region, SelfMode, Sig, Ty, Written};
 
 /// What the bodies of a file share.
 pub struct Rules<'a> {
@@ -50,6 +51,7 @@ impl<'a> Rules<'a> {
             free: vec![Region::Static],
             regions: 0,
             edges: Vec::new(),
+            equalities: Vec::new(),
             values: Vec::new(),
             loans: Vec::new(),
             live: Vec::new(),
@@ -105,6 +107,20 @@ impl<'a> Rules<'a> {
             _ => false,
         }
     }
+}
+
+/// Whether region `from` must contain region `to`.
+fn reaches(edges: &[(usize, usize)], from: usize, to: usize) -> bool {
+    let mut seen = HashSet::from([from]);
+    let mut work = vec![from];
+    while let Some(r) = work.pop() {
+        for &(a, b) in edges {
+            if a == r && seen.insert(b) {
+                work.push(b);
+            }
+        }
+    }
+    seen.contains(&to)
 }
 
 fn has_region(ty: &Ty) -> bool {
@@ -315,6 +331,9 @@ struct Solver<'a> {
     regions: usize,
     /// `(a, b)`: region `a` contains region `b`.
     edges: Vec<(usize, usize)>,
+    /// The edges that come from making a function meet a signature, with the error to give
+    /// when a borrow must last for `static` only because of them (6.8).
+    equalities: Vec<(Range<usize>, Diagnostic)>,
     /// The points of each region, and after them one mark for each region of the
     /// signature that it must outlive.
     values: Vec<Bits>,
@@ -480,21 +499,34 @@ impl Solver<'_> {
             return true;
         };
         let (mut left, mut right) = (Vec::new(), Vec::new());
+        let mut inputs = 0;
         for (a, b) in a.iter().zip(b).chain([(&**x, &**y)]) {
             let (l, r) = (all_regions(a), all_regions(b));
             if l.len() != r.len() {
                 return true;
             }
+            inputs = left.len();
             left.extend(l);
             right.extend(r);
         }
+        let first = self.edges.len();
         let mut chosen: HashMap<usize, Region> = HashMap::new();
         let mut ok = true;
-        for (l, r) in left.into_iter().zip(right) {
+        // Whether the function gives a longer result than asked and is equal in the rest. A
+        // closure around it then has the signature asked for.
+        let mut wraps = true;
+        for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
             let l = match l {
                 Region::Bound(i) => chosen.entry(i).or_insert_with(|| r.clone()).clone(),
                 l => l,
             };
+            let longer = i >= inputs
+                && match l {
+                    Region::Static => true,
+                    Region::Var(v) => reaches(&self.edges, v, 0),
+                    _ => false,
+                };
+            wraps &= l == r || longer;
             match (&l, &r) {
                 (Region::Bound(_), _) | (_, Region::Bound(_)) => ok &= l == r,
                 _ => {
@@ -503,29 +535,68 @@ impl Solver<'_> {
                 }
             }
         }
+        // The same signature on both sides is a value that moves, not a conversion.
+        let text = |t: &Ty| match t {
+            Ty::Fn { info, .. } => info.text.clone(),
+            _ => None,
+        };
+        let converts = text(given).is_none() || text(given) != text(asked);
+        let error = self.requirement_error(given, asked, wraps);
         if !ok {
-            self.requirement_error(given, asked);
+            // One error per conversion, even if the value flows more than once.
+            if self.diags.iter().all(|d| d.span != self.at) {
+                self.diags.push(error);
+            }
+        } else if converts && self.edges.len() > first {
+            self.equalities.push((first..self.edges.len(), error));
         }
         ok
     }
 
     /// The error when a function does not meet a function pointer type or an `Fn`
     /// requirement: it names both signatures as the program writes them (6.8).
-    fn requirement_error(&mut self, given: &Ty, asked: &Ty) {
-        let (Ty::Fn { info: g, .. }, Ty::Fn { info: a, .. }) = (given, asked) else {
-            return;
+    fn requirement_error(&self, given: &Ty, asked: &Ty, wraps: bool) -> Diagnostic {
+        let info = |t: &Ty| match t {
+            Ty::Fn { info, params, .. } => (info.clone(), params.len()),
+            _ => (Written::default(), 0),
         };
-        let (Some(name), Some(gt), Some(at)) = (&g.name, &g.text, &a.text) else {
-            return;
+        let ((g, count), (a, _)) = (info(given), info(asked));
+        let who = g.name.as_ref().map(|n| format!("`{n}`"));
+        let who = who.unwrap_or_else(|| "this function".to_string());
+        // A type that the text cannot show changes the words, never the verdict.
+        let message = match (g.text, a.text) {
+            (Some(g), Some(a)) => format!("{who} is `{g}`, but `{a}` is needed here"),
+            _ => format!("{who} does not have the signature that is needed here"),
         };
-        // One error per conversion, even if the value flows more than once.
-        if self.diags.iter().any(|d| d.span == self.at) {
-            return;
+        let help = match g.name {
+            Some(f) if wraps && count <= 26 => {
+                let names: Vec<String> = ('a'..='z').take(count).map(String::from).collect();
+                let names = names.join(", ");
+                format!("wrap it: `fn({names}) {{ {f}({names}) }}`")
+            }
+            _ => "pass a function with that signature".to_string(),
+        };
+        Diagnostic::error(self.at, message).with_help(help)
+    }
+
+    /// The error for a region that must last for `static` only because a function had to
+    /// meet a signature. `None` when something else asks for it too.
+    fn forced_static(&self, region: usize) -> Option<Diagnostic> {
+        if self.equalities.is_empty() || !self.values[region].has(self.points) {
+            return None;
         }
-        let msg = format!("`{name}` is `{gt}`, but `{at}` is needed here");
-        let help = "pass a function with that signature";
-        self.diags
-            .push(Diagnostic::error(self.at, msg).with_help(help));
+        let without = |skip: &dyn Fn(usize) -> bool| {
+            let edges = self.edges.iter().enumerate();
+            let edges = edges.filter(|(i, _)| !skip(*i)).map(|(_, e)| *e);
+            reaches(&edges.collect::<Vec<_>>(), region, 0)
+        };
+        if without(&|i| self.equalities.iter().any(|(r, _)| r.contains(&i))) {
+            return None;
+        }
+        // The last one whose edges it needs is the closest to the error.
+        let mut found = self.equalities.iter().rev();
+        let one = found.find(|(r, _)| !without(&|i| r.contains(&i)));
+        one.or(self.equalities.first()).map(|(_, d)| d.clone())
     }
 
     /// Relates a call through a value. The regions that its type quantifies are new.
@@ -936,6 +1007,9 @@ impl Solver<'_> {
     fn describe(&self, l: usize, place: &Place, how: Use, at: Point, stmt: &Stmt) -> Diagnostic {
         let loan = &self.loans[l];
         let span = stmt.span;
+        if let Some(d) = self.forced_static(loan.region) {
+            return d;
+        }
         // The receiver of a method that writes is only held until its arguments have run.
         let how = match self.call_from(at) {
             Some((sig, _)) if how == Use::Read && self.writes(sig) => Use::Receiver,
@@ -1386,7 +1460,8 @@ impl Solver<'_> {
             if !told.insert(long) {
                 continue;
             }
-            let Some(d) = self.wrong_source(long, short) else {
+            let forced = (short == 0).then(|| self.forced_static(long)).flatten();
+            let Some(d) = forced.or_else(|| self.wrong_source(long, short)) else {
                 continue;
             };
             self.diags.push(d);
