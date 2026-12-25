@@ -524,6 +524,24 @@ impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
 }
 
 #[test]
+fn a_trait_default_method_body_is_checked() {
+    let me = |go: &str| {
+        format!(
+            "trait Me {{ fn get(self) -> &str; fn reset(mut self); {go} }}\nstruct H {{ text: String }}\nimpl Me on H {{ fn get(self) -> &str {{ self.text.as_str() }} fn reset(mut self) {{ self.text = String::from(\"otro\"); }} }}\nfn main() {{ let mut h = H {{ text = String::from(\"hola\") }}; h.go(); }}"
+        )
+    };
+    let bad = me("fn go(mut self) { let s = self.get(); self.reset(); print(s); }");
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a default body that changes self while a borrow is alive must be rejected")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    prints(
+        &me("fn go(mut self) { let s = self.get(); print(s); self.reset(); }"),
+        "hola",
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

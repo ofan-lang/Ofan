@@ -327,6 +327,17 @@ pub fn lower_file(file: &File, items: &Items) -> Vec<Body> {
                     out.extend(lower_fn(f, sig, scope, items));
                 }
             }
+            // A trait's default method bodies are checked with `Self` bound by the trait.
+            ItemKind::Trait(t) => {
+                for method in &t.items {
+                    let ItemKind::Fn(f) = &method.kind else {
+                        continue;
+                    };
+                    let scope = items.trait_scope(t, &f.generics);
+                    let sig = items.sig(f, &scope, Some(&t.name.name), true);
+                    out.extend(lower_fn(f, sig, scope, items));
+                }
+            }
             _ => {}
         }
     }

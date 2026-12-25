@@ -526,6 +526,22 @@ impl Items {
         }
     }
 
+    /// The scope of a default method's body in a trait: `Self` is a parameter whose
+    /// requirement is the trait itself, so a call on `self` resolves through it.
+    pub fn trait_scope(&self, t: &TraitDecl, method: &[GenericEntry]) -> Scope {
+        let copy = self.bounds_imply_copy(&t.supertraits);
+        let self_ty = Ty::Param {
+            name: "Self".to_string(),
+            copy,
+        };
+        let mut scope = self.scope(&[&t.generics, method], Some(self_ty));
+        scope.params.insert("Self".to_string(), copy);
+        scope
+            .reqs
+            .insert("Self".to_string(), vec![t.name.name.clone()]);
+        scope
+    }
+
     /// Records the signatures of a trait's methods, with `Self` as the subject, and its
     /// direct supertraits.
     fn add_trait(&mut self, t: &TraitDecl) {
