@@ -4,6 +4,7 @@
 //! gives it (`Vec::push`), and a program that reaches one that is missing does not start.
 
 use std::cmp::Ordering;
+use std::io;
 use std::rc::Rc;
 
 use crate::code::{Op, TypeId};
@@ -114,6 +115,15 @@ impl Call<'_> {
             Value::Gone => Err(Flow::Gap(self.span)),
             v => unreachable!("a `String`, not {v:?}"),
         }
+    }
+
+    /// A part of the text of the first argument, as a `&str`.
+    fn part(&self, part: &str) -> Value {
+        let Value::Str(s, ..) = &self.args[0] else {
+            unreachable!("a `str`")
+        };
+        let lo = part.as_ptr() as usize - s.as_ptr() as usize;
+        Value::Str(s.clone(), lo, lo + part.len())
     }
 
     /// The fields of the struct behind the receiver.
@@ -292,17 +302,46 @@ fn string(method: &str) -> Option<Run> {
         "to_string" => |_, c| Ok(text(c.args[0].str().to_string())),
         "to_uppercase" => |_, c| Ok(text(c.args[0].str().to_uppercase())),
         "to_lowercase" => |_, c| Ok(text(c.args[0].str().to_lowercase())),
-        "trim" => |_, c| {
-            let Value::Str(s, lo, hi) = &c.args[0] else {
-                unreachable!("a `str`")
-            };
-            let part = &s[*lo..*hi];
-            let lo = lo + part.len() - part.trim_start().len();
-            Ok(Value::Str(s.clone(), lo, lo + part.trim().len()))
+        "trim_start" => |_, c| Ok(c.part(c.args[0].str().trim_start())),
+        "trim_end" => |_, c| Ok(c.part(c.args[0].str().trim_end())),
+        "split_whitespace" => |_, c| {
+            let parts = c.args[0].str().split_whitespace();
+            Ok(into_iter(parts.map(|s| c.part(s)).collect()))
         },
-        "starts_with" => |_, c| Ok(Value::Bool(c.args[0].str().starts_with(c.args[1].str()))),
-        "ends_with" => |_, c| Ok(Value::Bool(c.args[0].str().ends_with(c.args[1].str()))),
-        "contains" => |_, c| Ok(Value::Bool(c.args[0].str().contains(c.args[1].str()))),
+        "lines" => |_, c| {
+            let parts = c.args[0].str().lines();
+            Ok(into_iter(parts.map(|s| c.part(s)).collect()))
+        },
+        "pieces" => |_, c| {
+            let parts = c.args[0].str().split(c.args[1].str());
+            Ok(into_iter(parts.map(|s| c.part(s)).collect()))
+        },
+        "char_indices" => |_, c| {
+            let pair = |(i, x)| Value::Data(0, Box::new([Value::Int(i as i128), Value::Char(x)]));
+            Ok(into_iter(
+                c.args[0].str().char_indices().map(pair).collect(),
+            ))
+        },
+        "bytes" => |_, c| {
+            let bytes = c.args[0].str().bytes();
+            Ok(into_iter(
+                bytes.map(|b| Value::Int(i128::from(b))).collect(),
+            ))
+        },
+        "position" => |_, c| {
+            let at = c.args[0].str().find(c.args[1].str());
+            Ok(at.map_or_else(none, |i| some(Value::Int(i as i128))))
+        },
+        "exchange" => |_, c| {
+            let new = c.args[0].str().replace(c.args[1].str(), c.args[2].str());
+            Ok(text(new))
+        },
+        "pop" => |m, c| {
+            let last = c.string(m)?.pop();
+            Ok(last.map_or_else(none, |x| some(Value::Char(x))))
+        },
+        "starts" => |_, c| Ok(Value::Bool(c.args[0].str().starts_with(c.args[1].str()))),
+        "ends" => |_, c| Ok(Value::Bool(c.args[0].str().ends_with(c.args[1].str()))),
         "chars" => |_, mut c| Ok(Value::Data(0, Box::new([c.last()]))),
         "as_bytes" => |m, c| {
             let Value::Str(s, lo, hi) = &c.args[0] else {
@@ -418,6 +457,21 @@ fn float(method: &str) -> Option<Run> {
         "ceil" => |_, c| one(&c, f32::ceil, f64::ceil),
         "round" => |_, c| one(&c, f32::round, f64::round),
         "trunc" => |_, c| one(&c, f32::trunc, f64::trunc),
+        "exp" => |_, c| one(&c, f32::exp, f64::exp),
+        "ln" => |_, c| one(&c, f32::ln, f64::ln),
+        "log10" => |_, c| one(&c, f32::log10, f64::log10),
+        "sin" => |_, c| one(&c, f32::sin, f64::sin),
+        "cos" => |_, c| one(&c, f32::cos, f64::cos),
+        "tan" => |_, c| one(&c, f32::tan, f64::tan),
+        "powf" => |_, c| two(&c, f32::powf, f64::powf),
+        "powi" => |_, c| {
+            let n = c.args[1].int() as i32;
+            Ok(match &c.args[0] {
+                Value::F32(x) => Value::F32(x.powi(n)),
+                Value::F64(x) => Value::F64(x.powi(n)),
+                v => unreachable!("a float, not {v:?}"),
+            })
+        },
         "fmod" => |_, c| two(&c, |x, y| x % y, |x, y| x % y),
         "max" => |_, c| two(&c, f32::max, f64::max),
         "min" => |_, c| two(&c, f32::min, f64::min),
@@ -522,6 +576,59 @@ fn other(name: &str) -> Option<Run> {
                 None => none(),
             })
         },
+        "Chars::next_back" => |m, c| {
+            let Value::Str(s, lo, hi) = &mut c.fields(m)?[0] else {
+                unreachable!("a `str`")
+            };
+            Ok(match s[*lo..*hi].chars().next_back() {
+                Some(x) => {
+                    *hi -= x.len_utf8();
+                    some(Value::Char(x))
+                }
+                None => none(),
+            })
+        },
+        "char::is_whitespace" => |m, c| {
+            let Value::Char(x) = m.get(c.place(0), c.span)? else {
+                unreachable!("a `char`")
+            };
+            Ok(Value::Bool(x.is_whitespace()))
+        },
+        "hasher" => |_, _| {
+            Ok(Value::Data(
+                0,
+                Box::new([Value::Int(0xcbf2_9ce4_8422_2325)]),
+            ))
+        },
+        "mix" => |m, c| {
+            let v = c.view(1);
+            let mut bytes = Vec::with_capacity(v.len);
+            for i in 0..v.len {
+                let Value::Ref(p) = item(v, i) else {
+                    unreachable!("a reference")
+                };
+                bytes.push(m.get(&p, c.span)?.int() as u8);
+            }
+            m.mix(&c.args[0], &bytes, c.span)?;
+            Ok(Value::Void)
+        },
+        "read_line" => |m, c| {
+            let mut line = Vec::new();
+            let _ = m.out.flush();
+            let read = m.input.read_until(b'\n', &mut line);
+            if line.pop_if(|b| *b == b'\n').is_some() {
+                line.pop_if(|b| *b == b'\r');
+            } else if line.is_empty() && read.is_ok() {
+                return Ok(none());
+            }
+            Ok(some(typed(m, &c, read, line)?))
+        },
+        "read_all" => |m, c| {
+            let mut all = Vec::new();
+            let _ = m.out.flush();
+            let read = m.input.read_to_end(&mut all);
+            typed(m, &c, read, all)
+        },
         "IntoIter::next" => |m, c| {
             let Value::Vec(items) = &mut c.fields(m)?[0] else {
                 unreachable!("a `Vec`")
@@ -538,6 +645,21 @@ fn other(name: &str) -> Option<Run> {
     })
 }
 
+/// What the person typed, as a `String`.
+fn typed(m: &Machine<'_, '_>, c: &Call<'_>, read: io::Result<usize>, bytes: Vec<u8>) -> Eval {
+    match (read, String::from_utf8(bytes)) {
+        (Ok(_), Ok(s)) => Ok(text(s)),
+        (Err(e), _) => m.fail(c.span, format!("cannot read the input: {e}")),
+        (_, Err(_)) => m.fail(c.span, "the input is not valid UTF-8"),
+    }
+}
+
+/// The iterator that gives these values, which it takes from the end of its list.
+fn into_iter(mut items: Vec<Value>) -> Value {
+    items.reverse();
+    Value::Data(0, Box::new([Value::Vec(items)]))
+}
+
 /// The next value of `start..=end` from one of its ends. The range is over once the two
 /// ends have met.
 fn inclusive(f: &mut [Value], side: usize) -> Eval {
@@ -552,4 +674,19 @@ fn inclusive(f: &mut [Value], side: usize) -> Eval {
         f[side] = Value::Int(if side == 0 { n + 1 } else { n - 1 });
     }
     Ok(some(Value::Int(n)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ast;
+    use crate::program::Program;
+
+    /// What the library leaves to the machine, the machine has.
+    #[test]
+    fn no_function_is_missing() {
+        let p = Program::collect(&ast::File { items: Vec::new() });
+        let names = p.fns.iter().filter(|f| f.is_native()).map(|f| &f.name);
+        let missing: Vec<_> = names.filter(|n| super::find(n).is_none()).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
 }

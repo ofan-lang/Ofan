@@ -8,7 +8,7 @@
 //! The library is read from `prelude.ofan` and `library.ofan`, and its declarations are
 //! looked up like the ones of the program. Nothing here knows a library function by name.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -371,16 +371,26 @@ pub struct Scope {
     pub self_ty: Option<Ty>,
 }
 
+#[derive(Clone, Default)]
+struct Names {
+    all: HashMap<String, Name>,
+    /// Bare variants; `None` when a name is not unique (2.3).
+    variants: HashMap<String, Option<(AdtId, usize)>>,
+    roles: HashMap<String, Vec<bool>>,
+}
+
 pub struct Program {
     pub adts: Vec<Adt>,
     pub fns: Vec<Function>,
     pub traits: Vec<Trait>,
     pub impls: Vec<Impl>,
     pub consts: Vec<Const>,
-    names: HashMap<String, Name>,
-    /// Bare variants; `None` when a name is not unique (2.3).
-    variants: HashMap<String, Option<(AdtId, usize)>>,
-    roles: HashMap<String, Vec<bool>>,
+    /// What a name means in the program.
+    names: Names,
+    /// What it means inside the library, which the names of the program do not change.
+    own: Names,
+    /// Whether a function of the library is being typed.
+    inside: Cell<bool>,
     library: bool,
     solving: RefCell<Vec<(Ty, TraitId)>>,
 }
@@ -412,7 +422,7 @@ fn library() -> File {
     let with_sign = INTS.into_iter().filter(|i| i.signed());
     sources.extend(with_sign.map(|i| signed.replace("Integer", i.name())));
     sources.push(conversions());
-    sources.extend(["f32", "f64"].map(|f| float.replace("Float", f)));
+    sources.extend(["f32", "f64"].map(|f| float.replace("Number", f)));
     let mut all = File { items: Vec::new() };
     for s in &sources {
         all.items
@@ -493,20 +503,38 @@ impl Program {
             traits: Vec::new(),
             impls: Vec::new(),
             consts: Vec::new(),
-            names: HashMap::new(),
-            variants: HashMap::new(),
-            roles: HashMap::new(),
+            names: Names::default(),
+            own: Names::default(),
+            inside: Cell::new(false),
             library: true,
             solving: RefCell::default(),
         };
         p.add(&LIBRARY);
         p.library = false;
+        p.own = p.names.clone();
         p.add(file);
         p
     }
 
+    /// What names mean in the body that is being typed.
+    fn table(&self) -> &Names {
+        if self.inside.get() {
+            &self.own
+        } else {
+            &self.names
+        }
+    }
+
+    /// Types something of the library, or of the program.
+    pub fn within<T>(&self, library: bool, f: impl FnOnce() -> T) -> T {
+        let before = self.inside.replace(library);
+        let out = f();
+        self.inside.set(before);
+        out
+    }
+
     fn add(&mut self, file: &File) {
-        self.roles.extend(region_params(file));
+        self.names.roles.extend(region_params(file));
         if !self.library {
             self.hide(file);
         }
@@ -526,7 +554,8 @@ impl Program {
                     let id = self.shell(&e.name.name, &e.generics, e.movability, true);
                     adts.push((id, item));
                     for (i, v) in e.variants.iter().enumerate() {
-                        self.variants
+                        self.names
+                            .variants
                             .entry(v.name.name.clone())
                             .and_modify(|x| *x = None)
                             .or_insert(Some((id, i)));
@@ -560,7 +589,7 @@ impl Program {
                 ItemKind::Mod(m) => (&m.name.name, Name::Other(m.name.span, "an inline module")),
                 _ => continue,
             };
-            self.names.insert(format!("{prefix}{name}"), what);
+            self.names.all.insert(format!("{prefix}{name}"), what);
         }
         for (id, t) in traits {
             self.trait_(id, t);
@@ -573,6 +602,7 @@ impl Program {
                 ItemKind::Fn(f) => {
                     let id = self.function(f, item, Owner::None, &Scope::default(), Vec::new());
                     self.names
+                        .all
                         .insert(format!("{prefix}{}", f.name.name), Name::Fn(id));
                 }
                 ItemKind::Const(c) => {
@@ -585,7 +615,7 @@ impl Program {
                     });
                     if let Some(n) = &c.name {
                         let id = self.consts.len() - 1;
-                        self.names.insert(n.name.clone(), Name::Const(id));
+                        self.names.all.insert(n.name.clone(), Name::Const(id));
                     }
                 }
                 ItemKind::Impl(i) => self.impl_(i),
@@ -629,14 +659,14 @@ impl Program {
             let std = from.as_ref().is_some_and(|p| is_layer(p[0]));
             if let Some(path) = from.as_ref().filter(|_| std) {
                 let last = path[path.len() - 1];
-                let found = self.names.get(&path[1..].join("::"));
-                if let Some(found) = found.or(self.names.get(last)).cloned() {
-                    self.names.insert(name.name.clone(), found);
+                let found = self.table().all.get(&path[1..].join("::"));
+                if let Some(found) = found.or(self.table().all.get(last)).cloned() {
+                    self.names.all.insert(name.name.clone(), found);
                     continue;
                 }
             }
-            self.names.remove(&name.name);
-            self.variants.remove(&name.name);
+            self.names.all.remove(&name.name);
+            self.names.variants.remove(&name.name);
             if from.is_some() {
                 let what = if std {
                     "a part of the library that does not exist yet"
@@ -644,13 +674,14 @@ impl Program {
                     "an import from another file"
                 };
                 self.names
+                    .all
                     .insert(name.name.clone(), Name::Other(name.span, what));
             }
         }
     }
 
     fn shell(&mut self, name: &str, g: &[GenericEntry], m: Movability, is_enum: bool) -> AdtId {
-        let roles = self.roles.get(name).cloned().unwrap_or_default();
+        let roles = self.names.roles.get(name).cloned().unwrap_or_default();
         let params = param_names(g).into_iter().enumerate();
         self.adts.push(Adt {
             name: name.to_string(),
@@ -801,10 +832,10 @@ impl Program {
             Param::Typed { ty, .. } => Some(ty),
             Param::Receiver(..) => None,
         }) {
-            region_names(t, &self.roles, &mut sc.regions);
+            region_names(t, &self.names.roles, &mut sc.regions);
         }
         if let Some(t) = &f.ret {
-            region_names(t, &self.roles, &mut sc.regions);
+            region_names(t, &self.names.roles, &mut sc.regions);
         }
         for n in param_names(&f.generics) {
             // A parameter of the impl in this list only states a need (3.6).
@@ -880,9 +911,9 @@ impl Program {
 
     fn impl_(&mut self, i: &ImplDecl) {
         let mut sc = Scope::default();
-        region_names(&i.ty, &self.roles, &mut sc.regions);
+        region_names(&i.ty, &self.names.roles, &mut sc.regions);
         for (_, t) in &i.assoc {
-            region_names(t, &self.roles, &mut sc.regions);
+            region_names(t, &self.names.roles, &mut sc.regions);
         }
         for n in param_names(&i.generics) {
             if !sc.regions.contains(&n) {
@@ -892,6 +923,7 @@ impl Program {
         // An impl whose header is not supported adds nothing. A call that needs it finds
         // no method, and says so.
         let Ok((ty, trait_, needs, assoc)) = self.header(i, &mut sc) else {
+            debug_assert!(!self.library, "the library writes a header it cannot use");
             return;
         };
         let id = self.impls.len();
@@ -945,7 +977,7 @@ impl Program {
 
     fn derive(&mut self, d: &DeriveDecl) {
         if let TypeKind::Path(p) = &d.ty.kind
-            && let Some(Name::Adt(id)) = self.names.get(&p.segments[0].name.name)
+            && let Some(Name::Adt(id)) = self.table().all.get(&p.segments[0].name.name)
         {
             let names = d.traits.iter().filter_map(|t| t.segments.last());
             let id = *id;
@@ -1045,7 +1077,7 @@ impl Program {
     /// The trait a path names, with its arguments. A default argument may be `Self`.
     fn trait_ref(&self, p: &Path, me: &Ty, sc: &Scope) -> Res<(TraitId, Vec<Ty>)> {
         let last = &p.segments[p.segments.len() - 1];
-        let id = match self.names.get(&key(p)) {
+        let id = match self.table().all.get(&key(p)) {
             Some(Name::Trait(id)) => *id,
             Some(Name::Other(_, what)) => return unsupported(p.span, *what),
             _ => return unsupported(p.span, format!("the trait `{}`", last.name.name)),
@@ -1097,7 +1129,7 @@ impl Program {
             if let Some(i) = sc.generics.iter().rposition(|g| **g == **name) {
                 return Ok(Ty::Param(i as u32, sc.generics[i].clone()));
             }
-            if let Some(Name::Const(c)) = self.names.get(name) {
+            if let Some(Name::Const(c)) = self.table().all.get(name) {
                 return self.len(&self.consts[*c].value, &Scope::default());
             }
         }
@@ -1152,7 +1184,7 @@ impl Program {
             _ => {}
         }
         let mut args = Vec::new();
-        let roles = self.roles.get(name);
+        let roles = self.names.roles.get(name);
         for (i, a) in seg.args.iter().flatten().enumerate() {
             let region = roles.and_then(|r| r.get(i)) == Some(&true);
             match a {
@@ -1162,7 +1194,7 @@ impl Program {
                 GenericArg::Const(e) => args.push(self.len(e, sc)?),
             }
         }
-        match self.names.get(name) {
+        match self.table().all.get(name) {
             Some(Name::Adt(id)) => {
                 let adt = &self.adts[*id];
                 if let Some(Stop::Unsupported(span, what)) = &adt.unsupported {
@@ -1250,7 +1282,7 @@ impl Program {
     // ---- names ----
 
     pub fn name(&self, name: &str) -> Option<&Name> {
-        self.names.get(name)
+        self.table().all.get(name)
     }
 
     /// The type of a library declaration that the language itself refers to.
@@ -1269,10 +1301,10 @@ impl Program {
     }
 
     pub fn bare_variant(&self, name: &str) -> Option<(AdtId, usize)> {
-        if self.names.contains_key(name) {
+        if self.table().all.contains_key(name) {
             return None;
         }
-        self.variants.get(name).copied().flatten()
+        self.table().variants.get(name).copied().flatten()
     }
 
     // ---- traits ----
@@ -1538,7 +1570,6 @@ pub fn is_prelude(name: &str) -> bool {
         name,
         "Ordering"
             | "ToString"
-            | "AnyError"
             | "Fn"
             | "FnMut"
             | "FnOnce"
@@ -1547,11 +1578,9 @@ pub fn is_prelude(name: &str) -> bool {
             | "TryFrom"
             | "CastFrom"
             | "Parse"
-            | "Hash"
             | "Iterator"
             | "Iterable"
             | "Extend"
-            | "FromIterator"
             | "PhantomData"
     )
 }

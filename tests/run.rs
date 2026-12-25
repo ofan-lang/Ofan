@@ -36,8 +36,12 @@ fn shown(text: &str) -> Vec<&str> {
 }
 
 fn execute(source: &str) -> (Ended, String, String) {
+    execute_with(source, "")
+}
+
+fn execute_with(source: &str, input: &str) -> (Ended, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let ended = run(source, &mut out, &mut err);
+    let ended = run(source, &mut input.as_bytes(), &mut out, &mut err);
     let text = |v| String::from_utf8(v).expect("the output is text");
     (ended, text(out), text(err))
 }
@@ -295,4 +299,146 @@ fn a_use_that_the_checker_missed_stops_the_program() {
     let (ended, out, _) = execute(source);
     assert!(matches!(ended, Ended::Gap(..)), "{ended:?}");
     assert_eq!(out, "");
+}
+
+#[test]
+fn a_map_finds_its_keys() {
+    prints(
+        r#"
+use std::collections::HashMap;
+use std::hash::Hasher;
+
+move struct Word { text: String }
+impl Equal on Word {
+    fn equal(self, other: &Word) -> bool { self.text.to_lowercase() == other.text.to_lowercase() }
+}
+impl Hash on Word {
+    fn hash<H needs Hasher>(self, state: &mut H) {
+        state.write_bytes(self.text.to_lowercase().as_bytes());
+    }
+}
+copy struct Point { x: i32, y: i32 }
+derive Hash, Equal on Point;
+
+fn main() {
+    let mut times: HashMap<String, u32> = HashMap::new();
+    for w in "the cat and the dog and the bird".split(' ') {
+        *times.get_or_default(w.to_string()) += 1;
+    }
+    let mut sorted: Vec<&String> = times.keys().collect();
+    sorted.sort();
+    for w in sorted { let n = times[w]; print(f"{w} {n}"); }
+    let gone = times.remove("cat");
+    let again = times.remove("cat");
+    print(f"{gone:?} {again:?} {times.len()} {times.values().sum()}");
+
+    let mut words = HashMap::new();
+    words.insert(Word { text = "Ana".to_string() }, 1);
+    let old = words.insert(Word { text = "ANA".to_string() }, 2);
+    print(f"{old:?} {words.len()}");
+
+    let mut points = HashMap::new();
+    for i in 0..500 { points.insert(Point { x = i, y = -i }, i); }
+    for i in 0..499 { points.remove(&Point { x = i, y = -i }); }
+    print(f"{points.len()} {points.values().sum()}");
+}
+"#,
+        "and 2\nbird 1\ncat 1\ndog 1\nthe 3\nSome(1) None 4 7\nSome(1) 1\n1 499\n",
+    );
+}
+
+#[test]
+fn an_entry_of_a_map_is_only_read() {
+    for write in ["m[\"a\"] = 2;", "m[\"a\"] += 2;", "let r = &mut m[\"a\"];"] {
+        let source =
+            format!("fn main() {{ let mut m: HashMap<String, i32> = HashMap::new(); {write} }}");
+        let Ended::Rejected(errors) = execute(&source).0 else {
+            panic!("{write} is accepted")
+        };
+        assert_eq!(errors[0].message, "`map[key]` only reads an entry");
+    }
+    fails(
+        "let m: HashMap<&str, i32> = HashMap::new(); print(m[&\"a\"]);",
+        "the key is not in the map at 2:51",
+    );
+}
+
+#[test]
+fn text_and_iterators() {
+    prints(
+        r#"
+fn main() {
+    let v = Vec::from([3, 1, 2]);
+    print(f"{v.iter().sum()} {v.iter().max():?} {v.iter().min():?}");
+    let back: String = "hola".chars().rev().collect();
+    print(back);
+    for (n, c) in v.iter().zip("ab".chars()) { print(f"{n}{c}"); }
+    for (i, line) in "one two\n\nthree".lines().enumerate() { print(f"{i} {line:?}"); }
+    let parts: Vec<&str> = " a  b c ".split_whitespace().skip(1).collect();
+    print(f"{parts:?}");
+    let text = "a-b".replace("-", "+").repeat(2);
+    print(f"{text} {text.trim_end().len()}");
+    let at = text.find('b');
+    print(f"{at:?}");
+    let c = 'f';
+    print(f"{c.to_digit(16):?} {c.to_ascii_uppercase()} {c.is_ascii_digit()}");
+    let mut long = Vec::filled(2, 7);
+    long.append(&mut Vec::from([8, 9]));
+    let first = long.swap_remove(0);
+    print(f"{first} {long:?}");
+}
+"#,
+        "6 Some(3) Some(1)\naloh\n3a\n1b\n0 \"one two\"\n1 \"\"\n2 \"three\"\n\
+         [\"b\", \"c\"]\na+ba+b 6\nSome(2)\nSome(15) F false\n7 [9, 7, 8]\n",
+    );
+}
+
+/// The names that a program declares do not reach the library.
+#[test]
+fn a_program_may_use_the_names_of_the_library() {
+    prints(
+        r#"
+struct Take { some: i32 }
+fn total() -> i32 { 1 }
+fn replace(a: i32) -> i32 { a }
+fn main() {
+    let mut o = Some(4);
+    let took = o.take();
+    print(f"{took:?} {o:?} {total()} {replace(3)}");
+    let v = Vec::from([1, 2]);
+    print(v.iter().take(1).sum());
+}
+"#,
+        "Some(4) None 1 3\n1\n",
+    );
+}
+
+#[test]
+fn a_program_reads_its_input() {
+    let source = r#"
+fn number(line: &str) -> Checked<i32, AnyError> {
+    let n = line.trim().parse::<i32>().context(f"bad line {line:?}")?;
+    Ok(n)
+}
+fn main() -> Checked<void, AnyError> {
+    let mut sum = 0;
+    while let Some(line) = std::io::read_line() {
+        if line.is_empty() { break; }
+        sum += number(&line).context("cannot add")?;
+        print(sum);
+    }
+    print(std::io::read_all());
+    Ok(void)
+}
+"#;
+    let (ended, out, _) = execute_with(source, "1\r\n 2\n\nthe\nrest");
+    assert!(matches!(ended, Ended::Exit(0)), "{ended:?}");
+    assert_eq!(out, "1\n3\nthe\nrest\n");
+    let (ended, out, err) = execute_with(source, "1\nx");
+    assert!(matches!(ended, Ended::Exit(1)), "{ended:?}");
+    assert_eq!(out, "1\n");
+    assert_eq!(
+        err,
+        "error: cannot add\ncaused by: bad line \"x\"\ncaused by: not a valid integer\n"
+    );
 }

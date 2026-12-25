@@ -10,7 +10,7 @@
 move struct Box<T> { value: T }
 move struct Vec<T> { items: T }
 move struct String { bytes: u8 }
-move struct HashMap<K, V> { keys: K, values: V }
+move struct HashMap<K, V> { entries: Vec<(K, V)>, buckets: Vec<Vec<usize>> }
 
 enum Option<T> { Some(T), None }
 enum Checked<T, E> { Ok(T), Err(E) }
@@ -51,6 +51,24 @@ impl<T> Vec<T> {
     fn remove(mut self, at: usize) -> T { todo() }
     fn clear(mut self) { todo() }
     fn truncate(mut self, n: usize) { todo() }
+    fn swap_remove(mut self, at: usize) -> T {
+        let last = self.len() - 1;
+        self.swap(at, last);
+        self.remove(last)
+    }
+    fn append(mut self, other: &mut Vec<T>) {
+        other.reverse();
+        while let Some(x) = other.pop() { self.push(x); }
+    }
+    fn extend_from_slice<T needs Clone>(mut self, items: &[T]) {
+        let mut items = items.iter();
+        while let Some(x) = items.next() { self.push(x.clone()); }
+    }
+    fn filled<T needs Clone>(n: usize, value: T) -> Vec<T> {
+        let mut out = Vec::new();
+        for i in 0..n { out.push(value.clone()); }
+        out
+    }
 }
 
 impl<T> [T] {
@@ -72,6 +90,11 @@ impl<T> [T] {
     fn iter(self) -> Iter<_, T> { todo() }
     fn iter_mut(mut self) -> IterMut<_, T> { todo() }
     fn sort<T needs Ord>(mut self) { todo() }
+    fn to_vec<T needs Clone>(self) -> Vec<T> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&self);
+        out
+    }
     fn reverse(mut self) { todo() }
     fn swap(mut self, a: usize, b: usize) { todo() }
 }
@@ -91,7 +114,9 @@ impl str {
     fn to_string(self) -> String { todo() }
     fn to_uppercase(self) -> String { todo() }
     fn to_lowercase(self) -> String { todo() }
-    fn trim(self) -> &str { todo() }
+    fn trim(self) -> &str { self.trim_start().trim_end() }
+    fn trim_start(self) -> &str { todo() }
+    fn trim_end(self) -> &str { todo() }
     fn as_bytes(self) -> &[u8] { todo() }
     fn chars(self) -> Chars<_> { todo() }
 }
@@ -109,7 +134,11 @@ impl<T> Option<T> {
     fn ok_or<E>(move self, error: E) -> Checked<T, E> {
         match self { Some(v) => Ok(v), None => Err(error) }
     }
+    fn unwrap_or_default<T needs Default>(move self) -> T {
+        match self { Some(v) => v, None => T::default() }
+    }
     fn take(mut self) -> Option<T> { replace(&mut self, None) }
+    fn replace(mut self, value: T) -> Option<T> { replace(&mut self, Some(value)) }
     fn as_ref(self) -> Option<&T> { match self { Some(v) => Some(&v), None => None } }
     fn as_mut(mut self) -> Option<&mut T> { match self { Some(v) => Some(&mut v), None => None } }
 }
@@ -127,14 +156,92 @@ impl<T, E> Checked<T, E> {
     fn err(move self) -> Option<E> { match self { Ok(_) => None, Err(e) => Some(e) } }
 }
 
+# The entries are in one list, and each bucket holds the positions of the keys whose hash
+# leads to it.
 impl<K, V> HashMap<K, V> {
-    fn new() -> HashMap<K, V> { todo() }
-    fn len(self) -> usize { todo() }
-    fn is_empty(self) -> bool { todo() }
-    fn insert(mut self, key: K, value: V) -> Option<V> { todo() }
-    fn get<Q>(self, key: &Q) -> Option<&V> { todo() }
-    fn get_mut<Q>(mut self, key: &Q) -> Option<&mut V> { todo() }
-    fn get_or_default(mut self, key: K) -> &mut V { todo() }
-    fn contains_key<Q>(self, key: &Q) -> bool { todo() }
-    fn remove<Q>(mut self, key: &Q) -> Option<V> { todo() }
+    fn new() -> HashMap<K, V> { HashMap { entries = Vec::new(), buckets = Vec::new() } }
+    fn len(self) -> usize { self.entries.len() }
+    fn is_empty(self) -> bool { self.entries.is_empty() }
+    fn clear(mut self) {
+        self.entries.clear();
+        self.buckets.clear();
+    }
+    fn insert<K needs Hash + Equal>(mut self, key: K, value: V) -> Option<V> {
+        if let Some(at) = self.position(&key) {
+            return Some(replace(&mut self.entries[at].1, value));
+        }
+        self.add(key, value);
+        None
+    }
+    fn get<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(self, key: &Q) -> Option<&V> {
+        match self.position(key) { Some(at) => Some(&self.entries[at].1), None => None }
+    }
+    fn get_mut<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(mut self, key: &Q) -> Option<&mut V> {
+        match self.position(key) { Some(at) => Some(&mut self.entries[at].1), None => None }
+    }
+    fn get_or_insert<K needs Hash + Equal>(mut self, key: K, value: V) -> &mut V {
+        let at = match self.position(&key) { Some(at) => at, None => self.add(key, value) };
+        &mut self.entries[at].1
+    }
+    fn get_or_default<K needs Hash + Equal, V needs Default>(mut self, key: K) -> &mut V {
+        let at = match self.position(&key) { Some(at) => at, None => self.add(key, V::default()) };
+        &mut self.entries[at].1
+    }
+    fn contains_key<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(self, key: &Q) -> bool {
+        self.position(key).is_some()
+    }
+    fn remove<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(mut self, key: &Q) -> Option<V> {
+        let at = self.position(key)?;
+        let last = self.entries.len() - 1;
+        # The last entry takes the place of the removed one.
+        let (bucket, i) = self.place(at);
+        self.buckets[bucket].swap_remove(i);
+        if at != last {
+            let (bucket, i) = self.place(last);
+            self.buckets[bucket][i] = at;
+        }
+        let (_, value) = self.entries.swap_remove(at);
+        Some(value)
+    }
+
+    # The bucket that holds the position of an entry, and where in it.
+    fn place<K needs Hash + Equal>(self, at: usize) -> (usize, usize) {
+        let bucket = std::hash::hash_of(&self.entries[at].0) % self.buckets.len();
+        let mut i: usize = 0;
+        while self.buckets[bucket][i] != at { i += 1; }
+        (bucket, i)
+    }
+
+    # What `map[&key]` reads.
+    fn at<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(self, key: &Q) -> &V {
+        match self.position(key) {
+            Some(at) => &self.entries[at].1,
+            None => std::panic::fail("the key is not in the map".to_string()),
+        }
+    }
+
+    fn position<K needs Hash + Equal, Q needs KeyForm<K> + Hash + Equal>(self, key: &Q) -> Option<usize> {
+        if self.buckets.is_empty() { return None; }
+        let bucket = &self.buckets[std::hash::hash_of(key) % self.buckets.len()];
+        let mut places = bucket.iter();
+        while let Some(at) = places.next() {
+            if Q::key_form(&self.entries[*at].0) == key { return Some(*at); }
+        }
+        None
+    }
+    fn add<K needs Hash + Equal>(mut self, key: K, value: V) -> usize {
+        let at = self.entries.len();
+        if at >= self.buckets.len() { self.arrange(2 * at + 8); }
+        let bucket = std::hash::hash_of(&key) % self.buckets.len();
+        self.buckets[bucket].push(at);
+        self.entries.push((key, value));
+        at
+    }
+    fn arrange<K needs Hash + Equal>(mut self, count: usize) {
+        self.buckets.clear();
+        for i in 0..count { self.buckets.push(Vec::new()); }
+        for (at, entry) in self.entries.iter().enumerate() {
+            self.buckets[std::hash::hash_of(&entry.0) % count].push(at);
+        }
+    }
 }
