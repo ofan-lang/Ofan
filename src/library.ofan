@@ -1,0 +1,249 @@
+# The part of the library that typing and running a program need, beside `prelude.ofan`.
+#
+# A function is written in the language whenever it can be. A body that is only `todo()` is
+# supplied by the machine that runs the program. An item inside `mod x` is reached with
+# `use std::x::item;`.
+
+trait Copy {}
+trait Sized {}
+trait Drop { fn drop(mut self); }
+trait Clone { fn clone(self) -> Self; }
+trait Default { fn default() -> Self; }
+trait Hash {}
+
+trait Display { fn fmt(self, f: &mut std::fmt::Formatter); }
+trait Debug { fn fmt(self, f: &mut std::fmt::Formatter); }
+trait ToString { fn to_string(self) -> String; }
+impl<T needs Display> ToString on T { fn to_string(self) -> String { todo() } }
+
+trait Equal<Rhs = Self> { fn equal(self, other: &Rhs) -> bool; }
+trait Compare<Rhs = Self> { fn compare(self, other: &Rhs) -> Option<Ordering>; }
+trait Ord needs Equal + Compare { fn cmp(self, other: &Self) -> Ordering; }
+copy enum Ordering { Less, Equal, Greater }
+derive Equal, Debug on Ordering;
+
+trait From<T> { fn from(value: T) -> Self; }
+trait TryFrom<T> with Error { fn try_from(value: T) -> Checked<Self, Self::Error>; }
+trait Parse with Error { fn parse(text: &str) -> Checked<Self, Self::Error>; }
+
+copy struct Overflow { unit: void }
+copy struct OutOfRange { unit: void }
+copy struct NotAChar { unit: void }
+copy struct NoVariant<D> { value: D }
+copy struct ParseIntError { unit: void }
+copy struct ParseFloatError { unit: void }
+derive Equal, Clone, Debug on Overflow;
+derive Equal, Clone, Debug on OutOfRange;
+derive Equal, Clone, Debug on NotAChar;
+derive Equal, Clone, Debug on NoVariant<D>;
+derive Equal, Clone, Debug on ParseIntError;
+derive Equal, Clone, Debug on ParseFloatError;
+impl Display on Overflow {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("the result does not fit") }
+}
+impl Display on OutOfRange {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("out of range") }
+}
+impl Display on NotAChar {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("not a character") }
+}
+impl<D needs Display> Display on NoVariant<D> {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write(f"no variant has the number {self.value}") }
+}
+impl Display on ParseIntError {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("not a valid integer") }
+}
+impl Display on ParseFloatError {
+    fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str("not a valid number") }
+}
+
+impl TryFrom<u32> on char with Error = NotAChar {
+    fn try_from(value: u32) -> Checked<char, NotAChar> { todo() }
+}
+
+# ---- text ----
+
+impl str {
+    fn parse<T needs Parse>(self) -> Checked<T, T::Error> { T::parse(&self) }
+    fn starts_with(self, prefix: &str) -> bool { todo() }
+    fn ends_with(self, suffix: &str) -> bool { todo() }
+    fn contains(self, part: &str) -> bool { todo() }
+}
+
+impl Display on String { fn fmt(self, f: &mut std::fmt::Formatter) { f.write_str(&self) } }
+impl Debug on String { fn fmt(self, f: &mut std::fmt::Formatter) { todo() } }
+impl Equal on String { fn equal(self, other: &String) -> bool { todo() } }
+impl Compare on String { fn compare(self, other: &String) -> Option<Ordering> { todo() } }
+impl Ord on String { fn cmp(self, other: &String) -> Ordering { todo() } }
+impl Clone on String { fn clone(self) -> String { todo() } }
+impl Default on String { fn default() -> String { String::new() } }
+impl From<&str> on String { fn from(value: &str) -> String { todo() } }
+
+impl std::ops::Add<str> on String with Output = String {
+    fn add(self, rhs: &str) -> String {
+        let mut out = self.clone();
+        out.push_str(rhs);
+        out
+    }
+}
+impl std::ops::Add<String> on String with Output = String {
+    fn add(self, rhs: &String) -> String { self + rhs.as_str() }
+}
+impl std::ops::Add<char> on String with Output = String {
+    fn add(self, rhs: &char) -> String {
+        let mut out = self.clone();
+        out.push(*rhs);
+        out
+    }
+}
+impl std::ops::AddAssign<str> on String { fn add_assign(mut self, rhs: &str) { self.push_str(rhs); } }
+impl std::ops::AddAssign<String> on String { fn add_assign(mut self, rhs: &String) { self.push_str(rhs); } }
+impl std::ops::AddAssign<char> on String { fn add_assign(mut self, rhs: &char) { self.push(*rhs); } }
+impl std::ops::AddAssign<Format> on String {
+    fn add_assign(mut self, rhs: &Format) { self.push_str(&rhs.to_string()); }
+}
+
+mod fmt {
+    move struct Formatter { text: String }
+}
+
+impl std::fmt::Formatter {
+    fn write_str(mut self, text: &str) { self.text.push_str(text); }
+    fn write_char(mut self, c: char) { self.text.push(c); }
+    fn write<T needs Display>(mut self, x: T) { Display::fmt(x, &mut self) }
+}
+
+# ---- values made of parts ----
+
+impl<T needs Display> Display on Box<T> {
+    fn fmt(self, f: &mut std::fmt::Formatter) { Display::fmt(*self, f) }
+}
+derive Debug, Equal, Compare, Ord, Clone on Box<T>;
+derive Debug, Equal, Compare, Ord, Clone on Vec<T>;
+derive Debug, Equal, Compare, Ord, Clone on Option<T>;
+derive Debug, Equal, Compare, Ord, Clone on Checked<T, E>;
+impl<T> Default on Vec<T> { fn default() -> Vec<T> { Vec::new() } }
+impl<T> Default on Option<T> { fn default() -> Option<T> { None } }
+
+# ---- iteration ----
+
+trait Iterator with Item {
+    fn next(mut self) -> Option<Self::Item>;
+    fn enumerate(move self) -> Enumerate<Self> { Enumerate { iter = self, at = 0 } }
+    fn count(move self) -> usize {
+        let mut it = self;
+        let mut n = 0;
+        while let Some(_) = it.next() { n += 1; }
+        n
+    }
+}
+
+trait Iterable with Item, Iter { fn iterate(move self) -> Self::Iter; }
+
+# An iterator that also gives its values from the end.
+trait DoubleEnded needs Iterator {
+    fn next_back(mut self) -> Option<Self::Item>;
+    fn rev(move self) -> Rev<Self> { Rev { iter = self } }
+}
+
+move struct Range<T> { start: T, end: T }
+move struct RangeInclusive<T> { start: T, end: T, done: bool }
+move struct IntoIter<T> { items: Vec<T> }
+move struct Enumerate<I> { iter: I, at: usize }
+move struct Rev<I> { iter: I }
+
+impl<T> Iterator on Range<T> with Item = T { fn next(mut self) -> Option<T> { todo() } }
+impl<T> DoubleEnded on Range<T> { fn next_back(mut self) -> Option<T> { todo() } }
+impl<T> Iterator on RangeInclusive<T> with Item = T {
+    fn next(mut self) -> Option<T> { todo() }
+}
+impl<T> DoubleEnded on RangeInclusive<T> { fn next_back(mut self) -> Option<T> { todo() } }
+
+impl<I needs Iterator> Iterator on Enumerate<I> with Item = (usize, I::Item) {
+    fn next(mut self) -> Option<(usize, I::Item)> {
+        match self.iter.next() {
+            Some(x) => {
+                let at = self.at;
+                self.at += 1;
+                Some((at, x))
+            },
+            None => None,
+        }
+    }
+}
+impl<I needs DoubleEnded> Iterator on Rev<I> with Item = I::Item {
+    fn next(mut self) -> Option<I::Item> { self.iter.next_back() }
+}
+impl<I needs DoubleEnded> DoubleEnded on Rev<I> {
+    fn next_back(mut self) -> Option<I::Item> { self.iter.next() }
+}
+
+impl<r1, T> Iterator on Iter<r1, T> with Item = &r1 T { fn next(mut self) -> Option<&r1 T> { todo() } }
+impl<r1, T> DoubleEnded on Iter<r1, T> { fn next_back(mut self) -> Option<&r1 T> { todo() } }
+impl<r1, T> Iterator on IterMut<r1, T> with Item = &r1 mut T {
+    fn next(mut self) -> Option<&r1 mut T> { todo() }
+}
+impl<r1> Iterator on Chars<r1> with Item = char { fn next(mut self) -> Option<char> { todo() } }
+impl<T> Iterator on IntoIter<T> with Item = T { fn next(mut self) -> Option<T> { todo() } }
+
+impl<T> Iterable on Vec<T> with Item = T, Iter = IntoIter<T> {
+    fn iterate(move self) -> IntoIter<T> {
+        let mut items = self;
+        items.reverse();
+        IntoIter { items }
+    }
+}
+impl<r1, T> Iterable on &r1 Vec<T> with Item = &r1 T, Iter = Iter<r1, T> {
+    fn iterate(move self) -> Iter<r1, T> { self.iter() }
+}
+impl<r1, T> Iterable on &r1 mut Vec<T> with Item = &r1 mut T, Iter = IterMut<r1, T> {
+    fn iterate(move self) -> IterMut<r1, T> { self.iter_mut() }
+}
+impl<r1, T> Iterable on &r1 [T] with Item = &r1 T, Iter = Iter<r1, T> {
+    fn iterate(move self) -> Iter<r1, T> { self.iter() }
+}
+impl<r1, T> Iterable on &r1 mut [T] with Item = &r1 mut T, Iter = IterMut<r1, T> {
+    fn iterate(move self) -> IterMut<r1, T> { self.iter_mut() }
+}
+impl<r1, T, N> Iterable on &r1 [N of T] with Item = &r1 T, Iter = Iter<r1, T> {
+    fn iterate(move self) -> Iter<r1, T> { self.iter() }
+}
+impl<r1, T, N> Iterable on &r1 mut [N of T] with Item = &r1 mut T, Iter = IterMut<r1, T> {
+    fn iterate(move self) -> IterMut<r1, T> { self.iter_mut() }
+}
+impl<T, N> Iterable on [N of T] with Item = T, Iter = IntoIter<T> {
+    fn iterate(move self) -> IntoIter<T> { todo() }
+}
+
+# ---- operators and modules ----
+
+mod ops {
+    trait Add<Rhs = Self> with Output { fn add(self, rhs: &Rhs) -> Self::Output; }
+    trait Sub<Rhs = Self> with Output { fn sub(self, rhs: &Rhs) -> Self::Output; }
+    trait Mul<Rhs = Self> with Output { fn mul(self, rhs: &Rhs) -> Self::Output; }
+    trait Div<Rhs = Self> with Output { fn div(self, rhs: &Rhs) -> Self::Output; }
+    trait Rem<Rhs = Self> with Output { fn rem(self, rhs: &Rhs) -> Self::Output; }
+    trait AddAssign<Rhs = Self> { fn add_assign(mut self, rhs: &Rhs); }
+    trait SubAssign<Rhs = Self> { fn sub_assign(mut self, rhs: &Rhs); }
+    trait MulAssign<Rhs = Self> { fn mul_assign(mut self, rhs: &Rhs); }
+    trait DivAssign<Rhs = Self> { fn div_assign(mut self, rhs: &Rhs); }
+    trait RemAssign<Rhs = Self> { fn rem_assign(mut self, rhs: &Rhs); }
+    trait Neg with Output { fn neg(self) -> Self::Output; }
+    trait Not with Output { fn not(self) -> Self::Output; }
+    trait BitNot with Output { fn bit_not(self) -> Self::Output; }
+}
+
+mod error {
+    trait Error needs Debug + Display {}
+}
+
+mod mem {
+    fn forget<T>(x: T) { todo() }
+    fn replace<T>(place: &mut T, value: T) -> T { todo() }
+    fn swap<T>(a: &mut T, b: &mut T) { todo() }
+}
+
+mod process {
+    fn exit(code: i32) -> never { todo() }
+    fn abort() -> never { todo() }
+}

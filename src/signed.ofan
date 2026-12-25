@@ -1,0 +1,5 @@
+# The methods of the signed integer types. `Integer` stands for each of them.
+
+impl Integer {
+    fn abs(self) -> Integer { if self < 0 { -self } else { self } }
+}

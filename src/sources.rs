@@ -94,7 +94,11 @@ pub fn param_names(generics: &[GenericEntry]) -> Vec<String> {
 }
 
 /// The names a type uses as regions.
-fn region_names(ty: &Type, known: &HashMap<String, Vec<bool>>, out: &mut HashSet<String>) {
+pub(crate) fn region_names(
+    ty: &Type,
+    known: &HashMap<String, Vec<bool>>,
+    out: &mut HashSet<String>,
+) {
     let mut positions = Vec::new();
     collect_positions(ty, known, true, &mut positions);
     for p in positions {
