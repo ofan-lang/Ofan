@@ -294,6 +294,8 @@ pub struct Items {
     pub trait_methods: HashMap<(String, String), Rc<Sig>>,
     /// The direct supertraits of each trait, by name.
     pub supertraits: HashMap<String, Vec<String>>,
+    /// The traits each type key implements, for a method inherited as a trait default.
+    pub impls_trait: HashMap<String, Vec<String>>,
 }
 
 impl Items {
@@ -310,6 +312,7 @@ impl Items {
             copy_traits: HashMap::new(),
             trait_methods: HashMap::new(),
             supertraits: HashMap::new(),
+            impls_trait: HashMap::new(),
         };
         items.add(&PRELUDE, true);
         for item in &LIBRARY.items {
@@ -461,6 +464,17 @@ impl Items {
             && let Some(adt) = self.adts.get_mut(name)
         {
             adt.has_drop = true;
+        }
+        // Which trait each type implements, so a method inherited as a trait default
+        // resolves on the concrete type.
+        if let Some(t) = &i.trait_
+            && let Some(last) = t.segments.last()
+            && let Some(key) = &key
+        {
+            self.impls_trait
+                .entry(key.clone())
+                .or_default()
+                .push(last.name.name.clone());
         }
         for item in &i.items {
             let ItemKind::Fn(f) = &item.kind else {
@@ -768,6 +782,33 @@ impl Items {
             Some(None) => Lookup::Unclear,
             None => Lookup::Missing,
         }
+    }
+
+    /// A method a concrete type inherits as a trait default, when its impl does not write
+    /// it. `None` when none, or more than one trait, provides it; an own method wins before
+    /// this is ever asked.
+    pub fn inherited_method(&self, key: &str, name: &str) -> Option<Rc<Sig>> {
+        let mut traits: Vec<String> = Vec::new();
+        let mut queue: Vec<String> = self.impls_trait.get(key).cloned().unwrap_or_default();
+        while let Some(t) = queue.pop() {
+            if traits.contains(&t) {
+                continue;
+            }
+            if let Some(sup) = self.supertraits.get(&t) {
+                queue.extend(sup.iter().cloned());
+            }
+            traits.push(t);
+        }
+        let mut found: Option<Rc<Sig>> = None;
+        for t in &traits {
+            if let Some(sig) = self.trait_methods.get(&(t.clone(), name.to_string())) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(sig.clone());
+            }
+        }
+        found
     }
 
     /// Whether a type is Copy (6.1), or `None` when the model cannot tell.

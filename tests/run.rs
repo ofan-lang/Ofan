@@ -524,6 +524,36 @@ impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
 }
 
 #[test]
+fn an_inherited_default_method_is_checked_on_the_concrete_type() {
+    let raw = r#"
+trait Raw { fn raw(self) -> &str; fn get(self) -> &str { self.raw() } }
+struct T { t: String }
+"#;
+    let impl_plain = "impl Raw on T { fn raw(self) -> &str { self.t.as_str() } }\n";
+    // The inherited `get` returns a borrow of `self`, so it cannot outlive it.
+    let bad = format!(
+        "{raw}{impl_plain}fn main() {{ let s; {{ let g = T {{ t = String::from(\"a\") }}; s = g.get(); }} print(s); }}"
+    );
+    assert!(
+        matches!(execute(&bad).0, Ended::Rejected(_)),
+        "an inherited default method borrow must be checked"
+    );
+    prints(
+        &format!(
+            "{raw}{impl_plain}fn main() {{ let g = T {{ t = String::from(\"a\") }}; let s = g.get(); print(s); }}"
+        ),
+        "a",
+    );
+    // An own method of the type wins over the inherited default.
+    prints(
+        &format!(
+            "{raw}impl Raw on T {{ fn raw(self) -> &str {{ self.t.as_str() }} fn get(self) -> &str {{ \"own\" }} }}\nfn main() {{ let g = T {{ t = String::from(\"a\") }}; print(g.get()); }}"
+        ),
+        "own",
+    );
+}
+
+#[test]
 fn a_trait_bound_parameter_inside_a_box_is_checked() {
     let case = |show: &str| {
         format!(

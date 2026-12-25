@@ -1821,7 +1821,12 @@ impl Lower<'_> {
             match self.items.method(&key, &name.name) {
                 Lookup::Found(sig) => break sig.receiver.is_some().then_some(sig),
                 Lookup::Unclear => break None,
-                Lookup::Missing => {}
+                // Not written on the type: it may be inherited as a trait default.
+                Lookup::Missing => {
+                    if let Some(sig) = self.items.inherited_method(&key, &name.name) {
+                        break sig.receiver.is_some().then_some(sig);
+                    }
+                }
             }
             let (step, next) = match &ty {
                 Ty::Adt { name, args, .. } if name == "Box" => (Proj::Deref, args[0].clone()),
