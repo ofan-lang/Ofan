@@ -667,6 +667,53 @@ fn main() {
 }
 
 #[test]
+fn a_function_that_does_not_meet_a_requirement_names_both_signatures() {
+    let src = "fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f: fn(&str) -> &static str = keep; let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }";
+    let Ended::Rejected(d) = execute(src).0 else {
+        panic!("027e must be rejected")
+    };
+    assert_eq!(
+        d[0].message,
+        "`keep` is `fn(&static str) -> &static str`, but `fn(&str) -> &static str` is needed here"
+    );
+    assert_eq!(
+        d[0].help.as_deref(),
+        Some("pass a function with that signature")
+    );
+    let src2 = "fn keep(s: &static str) -> &static str { s }\nfn show<F needs Fn<fn(&str) -> &str>>(f: F) { let t = String::from(\"x\"); print(f(t.as_str())); }\nfn main() { show(keep); }";
+    let Ended::Rejected(d) = execute(src2).0 else {
+        panic!("show(keep) must be rejected")
+    };
+    assert_eq!(
+        d[0].message,
+        "`keep` is `fn(&static str) -> &static str`, but `fn(&str) -> &str` is needed here"
+    );
+}
+
+#[test]
+fn forms_that_do_not_run_stay_unsupported() {
+    let code3 = |src: &str| {
+        assert!(
+            matches!(execute(src).0, Ended::Unsupported(..)),
+            "expected code 3 for: {src}"
+        )
+    };
+    // A method used as a value.
+    code3(
+        "struct W { t: String }\nimpl W { fn keep(s: &static str) -> &static str { s } }\nfn main() { let f: fn(&static str) -> &static str = W::keep; let _ = f; }",
+    );
+    code3(
+        "trait Keep { fn text(self) -> &static str; }\nstruct K {}\nimpl Keep on K { fn text(self) -> &static str { \"x\" } }\nfn main() { let f: fn(K) -> &static str = Keep::text; let _ = f; }",
+    );
+    // A generic function used as a value.
+    code3("fn id<T>(x: T) -> T { x }\nfn main() { let f = id; let _ = f; }");
+    // A result written with `needs Fn<...>`.
+    code3("fn mk() -> needs Fn<fn(i32) -> i32> { todo() }\nfn main() { }");
+    // `Box<dyn Fn<...>>`.
+    code3("fn apply(f: Box<dyn Fn<fn(i32) -> i32>>, x: i32) -> i32 { f(x) }\nfn main() { }");
+}
+
+#[test]
 fn a_generic_result_through_a_function_value_is_checked() {
     let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
     assert!(
