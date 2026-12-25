@@ -2,6 +2,8 @@
 
 This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move`, `mut self` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports. Section 6.10 describes arenas and handles, the Level 1 way to write values that refer to each other.
 
+In safe code, while a reference may still be used, the value it points to stays alive, in the same place and with the same type. Behind & nobody changes it, except inside a cell. Behind &mut it changes only through that reference. This is a summary: the rules of this part decide what is accepted.
+
 In the messages shown here, a line number counts from the first code line below the marker comments of the example.
 
 ---
