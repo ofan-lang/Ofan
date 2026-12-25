@@ -1710,6 +1710,37 @@ impl Lower<'_> {
         result
     }
 
+    /// The signature of a method reached through a type parameter's requirements and their
+    /// supertraits. `None` when none, or more than one distinct trait, provides it.
+    fn trait_method_for_param(&self, param: &str, method: &str) -> Option<Rc<Sig>> {
+        let direct = self.scope.reqs.get(param)?;
+        let mut traits: Vec<String> = Vec::new();
+        let mut queue: Vec<String> = direct.clone();
+        while let Some(t) = queue.pop() {
+            if traits.contains(&t) {
+                continue;
+            }
+            if let Some(supers) = self.items.supertraits.get(&t) {
+                queue.extend(supers.iter().cloned());
+            }
+            traits.push(t);
+        }
+        let mut found: Option<Rc<Sig>> = None;
+        for t in &traits {
+            if let Some(sig) = self
+                .items
+                .trait_methods
+                .get(&(t.clone(), method.to_string()))
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(sig.clone());
+            }
+        }
+        found
+    }
+
     fn method_call(
         &mut self,
         receiver: &Expr,
@@ -1728,6 +1759,15 @@ impl Lower<'_> {
         while let Ty::Ref { to, .. } = &ty {
             place = place.then(Proj::Deref);
             ty = self.shallow(to);
+        }
+        // A receiver whose type is a type parameter: resolve the method through the
+        // parameter's requirements and their supertraits, using the trait's signature (6.3).
+        if let Ty::Param { name: p, .. } = &ty
+            && let Some(sig) = self.trait_method_for_param(p, &name.name)
+            && sig.receiver.is_some()
+            && sig.params.len() == args.len()
+        {
+            return self.call_method(sig, (place, ty.clone(), receiver.span), args, expect, span);
         }
         if name.name == "clone" && args.is_empty() && !matches!(ty, Ty::Str) {
             // A clone has the type of the value and shares nothing but the borrows in it.

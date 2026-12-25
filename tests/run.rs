@@ -375,6 +375,41 @@ fn a_borrow_from_a_trait_call_is_checked() {
 }
 
 #[test]
+fn a_borrow_through_a_trait_bound_receiver_is_checked() {
+    let case = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ let mut g = G {{ text = String::from(\"hola\") }}; show(&mut g); }}"
+        )
+    };
+    let by_value = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ show(G {{ text = String::from(\"hola\") }}); }}"
+        )
+    };
+
+    // 023a: the borrow from `k.get()` cannot outlive the block that owns `k`.
+    let bad_a =
+        by_value("fn show<M needs Message>(m: M) { let s; { let k = m; s = k.get(); } print(s); }");
+    assert!(
+        matches!(execute(&bad_a).0, Ended::Rejected(_)),
+        "023a must reject"
+    );
+    let ok_a = by_value("fn show<M needs Message>(m: M) { let k = m; let s = k.get(); print(s); }");
+    prints(&ok_a, "hola");
+
+    // 023b: the borrow from `m.get()` is still alive when `m.reset()` changes `m`.
+    let bad_b =
+        case("fn show<M needs Message>(m: &mut M) { let s = m.get(); m.reset(); print(s); }");
+    assert!(
+        matches!(execute(&bad_b).0, Ended::Rejected(_)),
+        "023b must reject"
+    );
+    let ok_b =
+        case("fn show<M needs Message>(m: &mut M) { let s = m.get(); print(s); m.reset(); }");
+    prints(&ok_b, "hola");
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"
