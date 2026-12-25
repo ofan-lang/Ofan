@@ -605,6 +605,50 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_from_conversion_keeps_the_element_borrow() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    // `Vec::from([..])` keeps the borrow of its elements.
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); let r = &v[0]; v.clear(); print(r.as_str()); }",
+    );
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); let r = &v[0]; drop(v); print(r.as_str()); }",
+    );
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); for s in v.iter() { v.clear(); print(s.as_str()); } }",
+    );
+    rejects(
+        "fn main() { let c; { let t = String::from(\"temp\"); let r: Vec<&str> = Vec::from([t.as_str()]); c = r; } print(c[0]); }",
+    );
+    // A user type with two `From` impls: the one for `&str` keeps the borrow.
+    let w = "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nimpl<r1> From<i32> on W<r1> { fn from(value: i32) -> W<r1> { W { s = \"n\" } } }\n";
+    rejects(&format!(
+        "{w}fn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(t.as_str()); }} print(w.s); }}"
+    ));
+    // The moved element still reports the move.
+    match execute("fn main() { let s = String::from(\"a\"); let v = Vec::from([s]); print(s); }").0
+    {
+        Ended::Rejected(d) => assert!(d[0].message.contains("was moved"), "{}", d[0].message),
+        e => panic!("want reject: {e:?}"),
+    }
+    // Valid conversions keep running, and the right impl is chosen by the argument.
+    prints(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); print(v[0].as_str()); v.clear(); print(v.len()); }",
+        "a\n0",
+    );
+    prints(
+        "fn main() { let mut a = [1, 2]; let mut v = Vec::from(a); a[0] = 9; v.push(3); print(v.len()); print(a[0]); let e: Vec<i32> = Vec::from([]); print(e.len()); let s = Vec::from([\"a\", \"b\"]); print(s[1]); }",
+        "3\n9\n0\nb",
+    );
+    prints(
+        &format!(
+            "{w}fn main() {{ let w = W::from(4); print(w.s); let t = String::from(\"temp\"); let v = W::from(t.as_str()); print(v.s); }}"
+        ),
+        "n\ntemp",
+    );
+}
+
+#[test]
 fn a_call_through_a_function_value_is_checked() {
     let rejects = |src: &str, msg: &str| match execute(src).0 {
         Ended::Rejected(d) => assert!(

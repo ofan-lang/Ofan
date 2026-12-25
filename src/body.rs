@@ -1636,6 +1636,12 @@ impl Lower<'_> {
         // requirements, or the concrete type. The result is checked like a method call,
         // with the first argument as the receiver (6.3, 6.4).
         if let [head, m] = path.segments.as_slice() {
+            if m.name.name == "from"
+                && args.len() == 1
+                && let Some(r) = self.convert_call(head, &args[0], expect, span)
+            {
+                return r;
+            }
             let sig = self
                 .items
                 .trait_methods
@@ -1732,6 +1738,57 @@ impl Lower<'_> {
         }
         let ret = ret.open(&mut |_| Region::Erased);
         Some(self.result(Rvalue::CallValue { sig, args: ops }, ret, span))
+    }
+
+    /// `T::from(x)`: picks the `From` impl for the kind of `x`, evaluated once, so the
+    /// result keeps the borrow the argument lends. `None` when the type has no `From` impl
+    /// indexed, so the usual resolution runs. An argument whose kind no impl takes is left
+    /// `Unknown` without an error.
+    fn convert_call(
+        &mut self,
+        head: &PathSegment,
+        arg: &Expr,
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> Option<(Operand, Ty)> {
+        let key = match head.name.name.as_str() {
+            "Self" => type_key(self.scope.self_ty.as_ref()?)?,
+            n => n.to_string(),
+        };
+        if !self.items.has_from(&key) {
+            return None;
+        }
+        let (op, aty) = self.expr(arg, None);
+        let aty = self.shallow(&aty);
+        let Some(sig) = self.items.from_impl(&key, &aty) else {
+            return Some(self.result(Rvalue::Other(vec![op]), Ty::Unknown, span));
+        };
+        let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
+        let map: HashMap<String, Ty> = sig
+            .type_params
+            .iter()
+            .cloned()
+            .zip(types.iter().cloned())
+            .collect();
+        let none = HashMap::new();
+        let wanted = sig.params[0].subst(&map, &none);
+        let op = self.coerce(op, &aty, &wanted, arg.span);
+        let op = self.element(op, &aty, arg.span);
+        let ret = sig.ret.subst(&map, &none);
+        if let Some(e) = expect
+            && !matches!(self.shallow(&ret), Ty::Ref { .. })
+        {
+            self.unify(&ret, e);
+        }
+        Some(self.result(
+            Rvalue::Call {
+                sig,
+                types,
+                args: vec![op],
+            },
+            ret,
+            span,
+        ))
     }
 
     fn known_call(

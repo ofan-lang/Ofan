@@ -419,6 +419,9 @@ pub struct Items {
     pub supertraits: HashMap<String, Vec<String>>,
     /// The traits each type key implements, for a method inherited as a trait default.
     pub impls_trait: HashMap<String, Vec<String>>,
+    /// The `From` impls by target type key and the kind of the argument, so `T::from(x)`
+    /// chooses the one for the type of `x`. `None` when two impls share a kind.
+    from_impls: HashMap<(String, String), Option<Rc<Sig>>>,
 }
 
 impl Items {
@@ -436,6 +439,7 @@ impl Items {
             trait_methods: HashMap::new(),
             supertraits: HashMap::new(),
             impls_trait: HashMap::new(),
+            from_impls: HashMap::new(),
         };
         items.add(&PRELUDE, true);
         for item in &LIBRARY.items {
@@ -446,7 +450,62 @@ impl Items {
         items.hide(file);
         items.roles.extend(region_params(file));
         items.add(file, false);
+        // The `From` impls, from the library and the user's file, chosen by the argument.
+        items.index_from(&LIBRARY);
+        items.index_from(file);
         items
+    }
+
+    /// Indexes the `From` impls of a file by target type and argument kind, so a call to
+    /// `T::from(x)` can pick the one that fits `x` (6.4). Nothing else reads these impls.
+    fn index_from(&mut self, file: &File) {
+        for item in &file.items {
+            let ItemKind::Impl(i) = &item.kind else {
+                continue;
+            };
+            let Some(t) = &i.trait_ else { continue };
+            let Some(last) = t.segments.last() else {
+                continue;
+            };
+            if last.name.name != "From" {
+                continue;
+            }
+            let Some(GenericArg::Type(arg_ty)) = last.args.as_deref().and_then(|a| a.first())
+            else {
+                continue;
+            };
+            let scope = self.impl_scope(i);
+            let target = scope.self_ty.clone().unwrap_or(Ty::Unknown);
+            let (Some(target_key), Some(arg_key)) =
+                (type_key(&target), from_key(&self.ty(arg_ty, &scope)))
+            else {
+                continue;
+            };
+            for sub in &i.items {
+                let ItemKind::Fn(f) = &sub.kind else { continue };
+                if f.name.name != "from" {
+                    continue;
+                }
+                let mut inner = self.scope(&[&i.generics, &f.generics], scope.self_ty.clone());
+                inner.self_ty = scope.self_ty.clone();
+                let sig = Rc::new(self.sig(f, &inner, Some(&target_key), true));
+                self.from_impls
+                    .entry((target_key.clone(), arg_key.clone()))
+                    .and_modify(|m| *m = None)
+                    .or_insert(Some(sig));
+            }
+        }
+    }
+
+    /// The `From` impl of a target type for the kind of an argument, if there is one.
+    pub fn from_impl(&self, target: &str, arg: &Ty) -> Option<Rc<Sig>> {
+        let key = from_key(arg)?;
+        self.from_impls.get(&(target.to_string(), key))?.clone()
+    }
+
+    /// Whether a target type has any `From` impl indexed.
+    pub fn has_from(&self, target: &str) -> bool {
+        self.from_impls.keys().any(|(t, _)| t == target)
     }
 
     /// A declaration or an import of the file hides the prelude name (2.3).
@@ -1072,6 +1131,21 @@ pub fn type_key(ty: &Ty) -> Option<String> {
         Ty::Adt { name, .. } => Some(name.clone()),
         Ty::Str => Some("str".to_string()),
         Ty::Slice(_) => Some("[]".to_string()),
+        _ => None,
+    }
+}
+
+/// The kind of a `From` argument, coarse enough to match an impl's written argument type to
+/// the type of a value, fine enough to tell the impls of one target apart.
+fn from_key(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Adt { name, .. } => Some(name.clone()),
+        Ty::Str => Some("str".to_string()),
+        Ty::Slice(_) => Some("slice".to_string()),
+        Ty::Array(_) => Some("array".to_string()),
+        Ty::Ref { .. } => Some("ref".to_string()),
+        Ty::Tuple(_) => Some("tuple".to_string()),
+        Ty::Scalar => Some("scalar".to_string()),
         _ => None,
     }
 }
