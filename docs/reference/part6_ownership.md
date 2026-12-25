@@ -2,6 +2,8 @@
 
 This part describes who owns a value, when a value is copied or moved, how references borrow it, and how the compiler checks that a borrow never outlives what it borrows. Sections 6.1 to 6.6 are Level 1: they need no annotation beyond `&`, `&mut`, `copy`, `move`, `mut self` and `move self`. Sections 6.7 and 6.8 are Level 2 and describe region tags. Section 6.9 describes what a package must state about the items it exports. Section 6.10 describes arenas and handles, the Level 1 way to write values that refer to each other.
 
+In safe code, while a reference may still be used, the value it points to stays alive, in the same place and with the same type. Behind & nobody changes it, except inside a cell. Behind &mut it changes only through that reference. This is a summary: the rules of this part decide what is accepted.
+
 In the messages shown here, a line number counts from the first code line below the marker comments of the example.
 
 ---
@@ -1357,7 +1359,7 @@ Level 2: a longer region may stand for a shorter one where a reference is only r
 - The same holds for `&r2 mut T` and `&r1 mut T`, but in `&r mut T` the type `T` must be exactly the same.
 - Shortening is not a conversion of a value. It generates no code.
 - Every region and type parameter of a type is covariant (a longer region may stand for a shorter one) or invariant (the regions must be equal).
-- For a `struct`, an `enum` and a closure type (its captures play the role of fields), the variance of each parameter is inferred from the fields. A parameter is covariant when every use is covariant, and invariant when any use is.
+- For a `struct` and an `enum`, the variance of each parameter is inferred from the fields. A parameter is covariant when every use is covariant, and invariant when any use is.
 - A use as an owned value, or behind `&r`, has the variance of the position inside. The region of `&r` or `&r mut` is covariant. `T` in `&mut T` is invariant. A parameter in a projection such as `I::Item` is invariant.
 - The compiler knows as covariant: references, tuples, arrays, slices, `Box`, the owning block `Owned<T>` of the library, and the region of `dyn r T`.
 - The trait arguments and `with` bindings of a `dyn` stay invariant. `&mut dyn r T` follows `&mut`.
@@ -1442,7 +1444,22 @@ fn extend<r, T>(v: &r T) -> &static T {
 - When the function type that the closure must meet is quantified over a region (an untagged `&` or `_` in it), a requirement in the body on that region is met by a region of the enclosing scope that outlives it. The requirement is then checked on that region at the call. A requirement that no such region meets is an error at the line of the body that makes it.
 - A region quantified in the closure's signature contains every point of the closure body.
 - Each region argument of a call contains the whole call: every point from its start to its return, the points of a closure body that the call receives included.
-- The variance rule for closure types may be tightened before 1.0, so that a closure type is invariant in every region and type it captures.
+- A closure type is invariant in every region and type of its signature and of its captures, except the regions its own signature quantifies.
+- A function, a method or a closure meets a function pointer type or an `Fn` requirement only when its signature equals the one asked for, for some choice of its own regions. Where the type asked for quantifies a region, it must hold for every region.
+- A call through a variable, a field or a parameter checks what a direct call checks.
+
+```ofan
+# error: `t` is destroyed when `main` returns, and the result still borrows it
+#   help: return an owned value
+fn keep(s: &static str) -> &static str { s }
+
+fn main() {
+    let f = keep;
+    let t = String::from("temp");
+    let k = f(t.as_str());
+    print(k);
+}
+```
 
 ### Pinning variance
 
