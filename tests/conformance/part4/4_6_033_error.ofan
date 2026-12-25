@@ -1,5 +1,5 @@
-# error: a `Checked` result is ignored
-#   help: `let _ = u16::parse("80");` to discard it on purpose
+# error: the `Checked` result of `u16::parse` is not used
+#   help: propagate it with `?`, or discard it on purpose with `let _ = u16::parse("80");`
 fn main() {
     u16::parse("80");
 }

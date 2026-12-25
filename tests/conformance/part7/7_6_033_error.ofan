@@ -1,7 +1,7 @@
 # error: `a` was moved on line 7
 #   help: `assert_eq(&a, &b)` on line 7 to keep both
-derive Equal, Debug on Point;
 move struct Point { x: i32, y: i32 }
+derive Equal, Debug on Point;
 
 fn main() {
     let a = Point { x = 1, y = 2 };

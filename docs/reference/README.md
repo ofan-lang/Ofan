@@ -16,4 +16,6 @@ The reference defines the language: every rule, with examples that compile and e
 | 10 | Standard library (to be written) |
 | 11 | Tools and platforms (to be written) |
 
+In the messages of the examples, a line number counts from the first code line below the marker comments (`# compiles`, `# error:`, `#   help:`).
+
 Every `ofan` code block in Parts 1-7 is also a test in `tests/conformance/`. When the reference changes, regenerate the suite so the two stay in sync.

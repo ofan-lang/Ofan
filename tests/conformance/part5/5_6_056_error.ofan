@@ -1,6 +1,6 @@
 # error: `Countdown` is both an `Iterator` and an `Iterable`, so `for` cannot choose
 #   help: call `c.iterate()` explicitly
-struct Countdown { n: i32 }
+move struct Countdown { n: i32 }
 
 impl Iterator on Countdown with Item = i32 {
     fn next(mut self) -> Option<Self::Item> { None }
