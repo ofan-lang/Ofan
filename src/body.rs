@@ -1720,7 +1720,7 @@ impl Lower<'_> {
             }
             _ => return None,
         };
-        let Ty::Fn { params, ret } = held else {
+        let Ty::Fn { params, ret, .. } = held else {
             return None;
         };
         if params.len() != args.len() {
@@ -1772,8 +1772,14 @@ impl Lower<'_> {
         for (p, wanted) in &sig.fn_reqs {
             // The function given for `F` fixes what its requirement leaves open.
             let given = map.get(p).map(|t| self.shallow(t));
-            if let (Some(Ty::Fn { params: a, ret: x }), Ty::Fn { params: b, ret: y }) =
-                (given, wanted.subst(&map, &none))
+            if let (
+                Some(Ty::Fn {
+                    params: a, ret: x, ..
+                }),
+                Ty::Fn {
+                    params: b, ret: y, ..
+                },
+            ) = (given, wanted.subst(&map, &none))
                 && a.len() == b.len()
             {
                 let open = |t: &Ty| t.open(&mut |_| Region::Erased);

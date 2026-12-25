@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use crate::ast::*;
-use crate::sources::{param_names, region_params};
+use crate::sources::{param_names, region_params, written};
 
 /// The library signatures, written in the language itself.
 static PRELUDE: LazyLock<File> = LazyLock::new(|| {
@@ -42,6 +42,21 @@ pub enum Region {
     Var(usize),
 }
 
+/// The name of a function used as a value, and its signature as the program writes it, for
+/// the message when a function does not meet a requirement. Two of these always compare
+/// equal, so they do not change type equality.
+#[derive(Debug, Clone, Default)]
+pub struct Written {
+    pub name: Option<String>,
+    pub text: Option<String>,
+}
+
+impl PartialEq for Written {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ty {
     /// Not modelled. Carries no claim.
@@ -57,6 +72,8 @@ pub enum Ty {
     Fn {
         params: Vec<Ty>,
         ret: Box<Ty>,
+        /// How it was written, for the error when it does not meet a requirement.
+        info: Written,
     },
     Ref {
         region: Region,
@@ -103,9 +120,10 @@ impl Ty {
             Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map(f)).collect()),
             Ty::Array(t) => Ty::Array(Box::new(t.map(f))),
             Ty::Slice(t) => Ty::Slice(Box::new(t.map(f))),
-            Ty::Fn { params, ret } => Ty::Fn {
+            Ty::Fn { params, ret, info } => Ty::Fn {
                 params: params.iter().map(|t| t.map(f)).collect(),
                 ret: Box::new(ret.map(f)),
+                info: info.clone(),
             },
             Ty::Adt {
                 name,
@@ -290,6 +308,8 @@ pub struct Sig {
     pub ret: Ty,
     /// The signature that each parameter with an `Fn` requirement must meet.
     pub fn_reqs: HashMap<String, Ty>,
+    /// This function's own signature as the program writes it, for the value form.
+    pub value_text: Option<String>,
 }
 
 impl Sig {
@@ -324,6 +344,10 @@ impl Sig {
         Some(Ty::Fn {
             params: self.params.iter().map(&mut bind).collect(),
             ret: Box::new(bind(&self.ret)),
+            info: Written {
+                name: Some(self.name.clone()),
+                text: self.value_text.clone(),
+            },
         })
     }
 }
@@ -767,6 +791,8 @@ impl Items {
             }),
         };
         let ret = ret.with_dyn_regions(&Region::Static);
+        // The function's own signature as written, for the value form (no receiver).
+        let value_text = receiver.is_none().then(|| written_sig(f)).flatten();
         Sig {
             name: f.name.name.clone(),
             owner: owner.map(str::to_string),
@@ -775,6 +801,7 @@ impl Items {
             params,
             ret,
             fn_reqs: scope.fns.clone(),
+            value_text,
         }
     }
 
@@ -788,6 +815,17 @@ impl Items {
     /// because that type is lowered first and names its own regions.
     fn fn_type(&self, params: &[Type], ret: Option<&Type>, scope: &Scope) -> Ty {
         let raw_ret = ret.map(|r| self.ty(r, scope));
+        // The written text, from the AST, before the regions are named.
+        let text = {
+            let ps: Option<Vec<String>> = params.iter().map(written).collect();
+            ps.and_then(|ps| {
+                let r = match ret {
+                    Some(r) => format!(" -> {}", written(r)?),
+                    None => String::new(),
+                };
+                Some(format!("fn({}){r}", ps.join(", ")))
+            })
+        };
         let mut inputs: Vec<Region> = Vec::new();
         let mut lowered = Vec::new();
         for p in params {
@@ -824,6 +862,7 @@ impl Items {
         Ty::Fn {
             params: lowered,
             ret: Box::new(ret.with_dyn_regions(&Region::Static)),
+            info: Written { name: None, text },
         }
     }
 
@@ -1059,6 +1098,22 @@ fn mentions(bound: &Bound, name: &str) -> bool {
         Bound::Trait { path, .. } => path.segments.last().is_some_and(|s| s.name.name == name),
         Bound::Group { bounds, .. } => bounds.iter().any(|b| mentions(b, name)),
     }
+}
+
+/// A function's signature as the program writes it, as a function pointer type.
+fn written_sig(f: &FnDecl) -> Option<String> {
+    let mut ps = Vec::new();
+    for p in &f.params {
+        match p {
+            Param::Typed { ty, .. } => ps.push(written(ty)?),
+            Param::Receiver(..) => return None,
+        }
+    }
+    let ret = match &f.ret {
+        Some(t) => format!(" -> {}", written(t)?),
+        None => String::new(),
+    };
+    Some(format!("fn({}){ret}", ps.join(", ")))
 }
 
 /// The single-segment trait names a list of bounds names.

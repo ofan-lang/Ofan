@@ -44,6 +44,7 @@ impl<'a> Rules<'a> {
             body: body.clone(),
             text,
             ended_moved,
+            at: Span { lo: 0, hi: 0 },
             first_point: Vec::new(),
             points: 0,
             free: vec![Region::Static],
@@ -321,6 +322,8 @@ struct Solver<'a> {
     /// The locals in use on entry to each point.
     live: Vec<Bits>,
     diags: Vec<Diagnostic>,
+    /// The span of the statement being related, for a requirement error.
+    at: Span,
 }
 
 impl Solver<'_> {
@@ -465,7 +468,15 @@ impl Solver<'_> {
     /// Whether a function of type `given` stands where `asked` is needed: the signatures
     /// are equal for some choice of the regions that `given` quantifies (6.8).
     fn meets(&mut self, given: &Ty, asked: &Ty) -> bool {
-        let (Ty::Fn { params: a, ret: x }, Ty::Fn { params: b, ret: y }) = (given, asked) else {
+        let (
+            Ty::Fn {
+                params: a, ret: x, ..
+            },
+            Ty::Fn {
+                params: b, ret: y, ..
+            },
+        ) = (given, asked)
+        else {
             return true;
         };
         let (mut left, mut right) = (Vec::new(), Vec::new());
@@ -492,7 +503,29 @@ impl Solver<'_> {
                 }
             }
         }
+        if !ok {
+            self.requirement_error(given, asked);
+        }
         ok
+    }
+
+    /// The error when a function does not meet a function pointer type or an `Fn`
+    /// requirement: it names both signatures as the program writes them (6.8).
+    fn requirement_error(&mut self, given: &Ty, asked: &Ty) {
+        let (Ty::Fn { info: g, .. }, Ty::Fn { info: a, .. }) = (given, asked) else {
+            return;
+        };
+        let (Some(name), Some(gt), Some(at)) = (&g.name, &g.text, &a.text) else {
+            return;
+        };
+        // One error per conversion, even if the value flows more than once.
+        if self.diags.iter().any(|d| d.span == self.at) {
+            return;
+        }
+        let msg = format!("`{name}` is `{gt}`, but `{at}` is needed here");
+        let help = "pass a function with that signature";
+        self.diags
+            .push(Diagnostic::error(self.at, msg).with_help(help));
     }
 
     /// Relates a call through a value. The regions that its type quantifies are new.
@@ -502,7 +535,7 @@ impl Solver<'_> {
             (None, Some(Operand::Copy(p))) => self.ty(p),
             _ => return,
         };
-        let Ty::Fn { params, ret } = held else {
+        let Ty::Fn { params, ret, .. } = held else {
             return;
         };
         let mut chosen: HashMap<usize, Region> = HashMap::new();
@@ -540,6 +573,7 @@ impl Solver<'_> {
                 let StmtKind::Assign(to, rv) = &stmt.kind else {
                     continue;
                 };
+                self.at = stmt.span;
                 let to_ty = self.ty(to);
                 match rv {
                     Rvalue::Use(op) => self.operand_flow(op, &to_ty),
