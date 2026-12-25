@@ -687,6 +687,59 @@ impl Items {
         self.ty(ty, scope).with_dyn_regions(&Region::Static)
     }
 
+    /// A function pointer type `fn(A) -> R`. Like `Items::sig`, only the regions of the
+    /// parameters are quantified; an untagged `&` in the result takes the single candidate
+    /// among the inputs (6.4, 6.7). A region inside a nested function type is no candidate,
+    /// because that type is lowered first and names its own regions.
+    fn fn_type(&self, params: &[Type], ret: Option<&Type>, scope: &Scope) -> Ty {
+        let raw_ret = ret.map(|r| self.ty(r, scope));
+        let mut inputs: Vec<Region> = Vec::new();
+        let mut lowered = Vec::new();
+        for p in params {
+            let mut own = Vec::new();
+            let t = self.ty(p, scope).map_regions(&mut |r| match r {
+                Region::Erased => {
+                    let n = format!("'f{}", inputs.len() + own.len());
+                    own.push(Region::Named(n.clone()));
+                    Region::Named(n)
+                }
+                // A `dyn` without a tag is no candidate (6.7).
+                Region::Default => Region::Default,
+                r => r.clone(),
+            });
+            if ruled_out(&t, raw_ret.clone()) {
+                inputs.extend(own.iter().map(|_| Region::Erased));
+            } else {
+                inputs.extend(own);
+            }
+            lowered.push(t.with_dyn_regions(&Region::Static));
+        }
+        inputs.retain(|r| *r != Region::Erased);
+        let quantified: Vec<String> = inputs
+            .iter()
+            .filter_map(|r| match r {
+                Region::Named(n) => Some(n.clone()),
+                _ => None,
+            })
+            .collect();
+        let source = match inputs.as_slice() {
+            [one] => one.clone(),
+            _ => Region::Erased,
+        };
+        let ret = match ret {
+            None => Ty::Scalar,
+            Some(r) => self.ty(r, scope).map_regions(&mut |r| match r {
+                Region::Erased => source.clone(),
+                r => r.clone(),
+            }),
+        };
+        Ty::Fn {
+            params: lowered,
+            ret: Box::new(ret.with_dyn_regions(&Region::Static)),
+            quantified,
+        }
+    }
+
     /// The model of a written type. Regions that are not written are `Erased`.
     pub fn ty(&self, ty: &Type, scope: &Scope) -> Ty {
         match &ty.kind {
@@ -696,31 +749,7 @@ impl Items {
                 None => Region::Default,
                 Some(r) => named_region(&r.name),
             }),
-            TypeKind::Fn { params, ret } => {
-                // An untagged `&` in a function type stands for every region: name those
-                // regions and record them as the ones the signature quantifies.
-                let mut quantified = Vec::new();
-                let mut name_regions = |t: &Type| {
-                    self.ty(t, scope).map_regions(&mut |r| match r {
-                        Region::Erased => {
-                            let n = format!("'f{}", quantified.len());
-                            quantified.push(n.clone());
-                            Region::Named(n)
-                        }
-                        r => r.clone(),
-                    })
-                };
-                let params: Vec<Ty> = params.iter().map(&mut name_regions).collect();
-                let ret = match ret {
-                    Some(r) => name_regions(r),
-                    None => Ty::Scalar,
-                };
-                Ty::Fn {
-                    params,
-                    ret: Box::new(ret),
-                    quantified,
-                }
-            }
+            TypeKind::Fn { params, ret } => self.fn_type(params, ret.as_deref(), scope),
             TypeKind::Ref {
                 region,
                 mutable,
@@ -988,6 +1017,72 @@ mod tests {
         let parsed = crate::parse(src).expect("the test source parses");
         let items = Items::collect(&parsed.file);
         items.is_copy(&items.adt_ty(name, &[], &Scope::default()))
+    }
+
+    /// Writes a type with its regions, for the function-pointer tests.
+    fn show(t: &Ty) -> String {
+        let reg = |r: &Region| match r {
+            Region::Named(n) => n.clone(),
+            Region::Static => "static".to_string(),
+            Region::Erased => "_".to_string(),
+            _ => "?".to_string(),
+        };
+        match t {
+            Ty::Str => "str".to_string(),
+            Ty::Scalar => "i32".to_string(),
+            Ty::Ref {
+                region,
+                mutable,
+                to,
+            } => format!(
+                "&{}{}{}",
+                reg(region),
+                if *mutable { " mut " } else { " " },
+                show(to)
+            ),
+            Ty::Fn { params, ret, .. } => {
+                let ps: Vec<String> = params.iter().map(show).collect();
+                let r = if **ret == Ty::Scalar {
+                    " -> i32".to_string()
+                } else {
+                    format!(" -> {}", show(ret))
+                };
+                format!("fn({}){r}", ps.join(", "))
+            }
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// The stored type of the single parameter of `fn f(g: <type>) {}`.
+    fn fn_param(ty: &str) -> Ty {
+        let src = format!("fn f<r1>(g: {ty}) {{}}\n");
+        let parsed = crate::parse(&src).expect("parses");
+        let items = Items::collect(&parsed.file);
+        items.fns["f"].params[0].clone()
+    }
+
+    #[test]
+    fn a_function_type_keeps_its_signature() {
+        assert_eq!(
+            show(&fn_param("fn(&str) -> &str")),
+            "fn(&'f0 str) -> &'f0 str"
+        );
+        assert_eq!(
+            show(&fn_param("fn(&str, i32) -> &str")),
+            "fn(&'f0 str, i32) -> &'f0 str"
+        );
+        assert_eq!(
+            show(&fn_param("fn(&str) -> &static str")),
+            "fn(&'f0 str) -> &static str"
+        );
+        assert_eq!(
+            show(&fn_param("fn(&r1 str) -> &r1 str")),
+            "fn(&r1 str) -> &r1 str"
+        );
+        assert_eq!(
+            show(&fn_param("fn(fn(&str) -> &str) -> i32")),
+            "fn(fn(&'f0 str) -> &'f0 str) -> i32"
+        );
     }
 
     #[test]
