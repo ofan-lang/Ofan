@@ -417,6 +417,17 @@ fn a_trait_call_uses_the_trait_signature_everywhere() {
         "fn main() { let s = String::from(\"hola\"); let c = Clone::clone(&s); print(c); }",
         "hola",
     );
+    // A library-trait call carries the borrows in its result, like the method does.
+    assert!(
+        rejected(
+            "fn main() { let c; { let t = String::from(\"temp\"); let r = Some(t.as_str()); c = Clone::clone(&r); } print(c.unwrap_or(\"x\")); }"
+        ),
+        "a borrow cloned through `Clone::clone` must be checked"
+    );
+    prints(
+        "fn main() { let t = String::from(\"temp\"); let r = Some(t.as_str()); let c = Clone::clone(&r); print(c.unwrap_or(\"x\")); }",
+        "temp",
+    );
     // A supertrait method reached through a bound keeps its borrow.
     assert!(
         rejected(

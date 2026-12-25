@@ -18,6 +18,14 @@ static PRELUDE: LazyLock<File> = LazyLock::new(|| {
         .file
 });
 
+/// The rest of the library. Only its trait method signatures are read here, so a call
+/// through a library trait (`Clone::clone`) is checked like any other.
+static LIBRARY: LazyLock<File> = LazyLock::new(|| {
+    crate::parse(include_str!("library.ofan"))
+        .expect("the library parses")
+        .file
+});
+
 /// The region of a reference, or a region argument of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Region {
@@ -304,6 +312,11 @@ impl Items {
             supertraits: HashMap::new(),
         };
         items.add(&PRELUDE, true);
+        for item in &LIBRARY.items {
+            if let ItemKind::Trait(t) = &item.kind {
+                items.add_trait(t);
+            }
+        }
         items.hide(file);
         items.roles.extend(region_params(file));
         items.add(file, false);
