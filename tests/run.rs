@@ -347,6 +347,33 @@ fn a_function_whose_parameter_does_not_fit_the_item_is_rejected() {
     );
 }
 
+/// A trait, its struct and the impl, shared by the trait-call cases.
+const TRAIT_MESSAGE: &str = r#"
+trait Message { fn get(self) -> &str; fn reset(mut self); }
+struct G { text: String }
+impl Message on G {
+    fn get(self) -> &str { self.text.as_str() }
+    fn reset(mut self) { self.text = String::from("otro"); }
+}
+"#;
+
+#[test]
+fn a_borrow_from_a_trait_call_is_checked() {
+    // `Trait::m(x)`: the result borrows from the receiver, so it cannot outlive it.
+    let bad = format!(
+        "{TRAIT_MESSAGE}fn main() {{ let s; {{ let g = G {{ text = String::from(\"hola\") }}; s = Message::get(&g); }} print(s); }}"
+    );
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a borrow from `Trait::m` that outlives its source must be rejected")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    // The same call that does not outlive its source still runs.
+    let ok = format!(
+        "{TRAIT_MESSAGE}fn main() {{ let g = G {{ text = String::from(\"hola\") }}; let s = Message::get(&g); print(s); }}"
+    );
+    prints(&ok, "hola");
+}
+
 #[test]
 fn function_pointers_are_values_that_run() {
     prints(

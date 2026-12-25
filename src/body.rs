@@ -1592,6 +1592,35 @@ impl Lower<'_> {
             }
             return self.result(Rvalue::Make(parts), ty, span);
         }
+        // `Trait::m(x)` uses the trait's signature, with the first argument as the receiver
+        // (6.3, 6.4). The result then borrows from its source like a direct call.
+        if let [t, f] = path.segments.as_slice()
+            && let Some(sig) = self
+                .items
+                .trait_methods
+                .get(&(t.name.name.clone(), f.name.name.clone()))
+                .cloned()
+        {
+            if sig.receiver.is_some() {
+                if let Some((first, rest)) = args.split_first()
+                    && rest.len() == sig.params.len()
+                    && let (Some(place), ty) = self.place(first)
+                {
+                    let mut place = place;
+                    let mut ty = self.shallow(&ty);
+                    while let Ty::Ref { to, .. } = &ty {
+                        place = place.then(Proj::Deref);
+                        ty = self.shallow(to);
+                    }
+                    return self.call_method(sig, (place, ty, first.span), rest, expect, span);
+                }
+                return self.unknown_call(args, Vec::new(), span);
+            }
+            if sig.params.len() == args.len() {
+                let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
+                return self.known_call(sig, types, Vec::new(), args, expect, span);
+            }
+        }
         let sig = match path.segments.as_slice() {
             [f] => self.items.fns.get(&f.name.name).cloned(),
             [t, f] => {
@@ -1748,7 +1777,20 @@ impl Lower<'_> {
         let Some(sig) = sig.filter(|s| s.params.len() == args.len()) else {
             return self.unknown_call(args, vec![Operand::Peek(place.local)], span);
         };
+        self.call_method(sig, (place, ty, receiver.span), args, expect, span)
+    }
 
+    /// Calls a method on a known receiver place: it borrows the receiver as the signature
+    /// says and models the result the same way a direct call does.
+    fn call_method(
+        &mut self,
+        sig: Rc<Sig>,
+        receiver: (Place, Ty, Span),
+        args: &[Expr],
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> (Operand, Ty) {
+        let (place, ty, rec_span) = receiver;
         let (mode, self_ty) = sig.receiver.clone().expect("a method has a receiver");
         let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
         let map = sig
@@ -1763,43 +1805,43 @@ impl Lower<'_> {
         match mode {
             SelfMode::Take => {
                 // The receiver moves when it is evaluated.
-                let id = self.temp(ty.clone(), receiver.span);
+                let id = self.temp(ty.clone(), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Use(Operand::Value(place))),
-                    receiver.span,
+                    rec_span,
                 );
                 let first = vec![Operand::Value(Place::local(id))];
                 self.known_call(sig, types, first, args, expect, span)
             }
             SelfMode::Read => {
-                let id = self.temp(borrowed(false), receiver.span);
+                let id = self.temp(borrowed(false), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Borrow(Access::Shared, place)),
-                    receiver.span,
+                    rec_span,
                 );
                 let first = vec![Operand::Value(Place::local(id))];
                 self.known_call(sig, types, first, args, expect, span)
             }
             SelfMode::Write | SelfMode::Inferred => {
                 // The place is reserved while the arguments run, and borrowed after them.
-                let held = self.reserve(place.clone(), Some(&sig.name), receiver.span);
+                let held = self.reserve(place.clone(), Some(&sig.name), rec_span);
                 let access = match (mode, &sig.owner) {
                     (SelfMode::Inferred, Some(owner)) => {
                         Access::Receiver(owner.clone(), sig.name.clone())
                     }
                     _ => Access::Mut,
                 };
-                let id = self.temp(borrowed(true), receiver.span);
+                let id = self.temp(borrowed(true), rec_span);
                 let first = vec![Operand::Value(Place::local(id))];
                 let mut ops = first;
                 for (a, t) in args.iter().zip(&sig.params) {
                     let wanted = t.subst(&map, &HashMap::new());
                     ops.push(self.argument(a, &wanted));
                 }
-                self.emit(StmtKind::Peek(held), receiver.span);
+                self.emit(StmtKind::Peek(held), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Borrow(access, place)),
-                    receiver.span,
+                    rec_span,
                 );
                 self.known_call(sig, types, ops, &[], expect, span)
             }
