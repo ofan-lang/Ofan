@@ -1144,6 +1144,13 @@ impl Lower<'_> {
                     let (place, ty) = self.place(e);
                     self.read(place, ty)
                 }
+                // A function with a name used as a value: its function pointer type.
+                [seg]
+                    if let Some(sig) = self.items.fns.get(&seg.name.name)
+                        && let Some(ty) = sig.as_value() =>
+                {
+                    (Operand::Const, ty)
+                }
                 _ => self.unit_variant(p),
             },
             ExprKind::SelfValue
@@ -1583,13 +1590,22 @@ impl Lower<'_> {
         span: Span,
     ) -> (Operand, Ty) {
         let ExprKind::Path(path) = &callee.kind else {
-            let (place, _) = self.place(callee);
+            // A call through a field, an index, a dereference: a function-pointer value.
+            let (place, ty) = self.place(callee);
+            if let Some(r) = self.call_value(place.clone(), ty, args, callee.span, expect, span) {
+                return r;
+            }
             self.lost(place, callee.span);
             return self.unknown_call(args, Vec::new(), span);
         };
         if let [seg] = path.segments.as_slice()
             && let Some(p) = self.lookup(&seg.name.name)
         {
+            // A call through a variable or an alias whose type is a function pointer.
+            let ty = self.place_ty(&p);
+            if let Some(r) = self.call_value(Some(p.clone()), ty, args, callee.span, expect, span) {
+                return r;
+            }
             return self.unknown_call(args, vec![Operand::Peek(p.local)], span);
         }
         if let Some((owner, variant)) = self.variant(path)
@@ -1669,6 +1685,39 @@ impl Lower<'_> {
             return self.call_method(sig, (place, ty, first.span), rest, expect, span);
         }
         self.unknown_call(args, Vec::new(), span)
+    }
+
+    /// A call of a value whose type is a function pointer: checked like a direct call, with
+    /// the regions the signature quantifies fresh at this call. `None` when the value's type
+    /// is not a known function pointer.
+    fn call_value(
+        &mut self,
+        place: Option<Place>,
+        ty: Ty,
+        args: &[Expr],
+        cspan: Span,
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> Option<(Operand, Ty)> {
+        let Ty::Fn { params, ret } = self.shallow(&ty) else {
+            return None;
+        };
+        if params.len() != args.len() {
+            return None;
+        }
+        // The function value is read; it is Copy and holds no borrow.
+        if let Some(p) = place {
+            self.emit(StmtKind::Read(p), cspan);
+        }
+        let sig = Rc::new(Sig {
+            name: "the function".to_string(),
+            owner: None,
+            type_params: Vec::new(),
+            receiver: None,
+            params,
+            ret: *ret,
+        });
+        Some(self.known_call(sig, Vec::new(), Vec::new(), args, expect, span))
     }
 
     fn known_call(

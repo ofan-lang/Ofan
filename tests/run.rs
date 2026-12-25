@@ -605,6 +605,68 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_call_through_a_function_value_is_checked() {
+    let rejects = |src: &str, msg: &str| match execute(src).0 {
+        Ended::Rejected(d) => assert!(
+            d.iter().any(|e| e.message.contains(msg)),
+            "want `{msg}`, got {:?}",
+            d[0].message
+        ),
+        e => panic!("expected reject, got {e:?}"),
+    };
+    rejects(
+        "fn same(s: &str) -> &str { s }\nfn main() { let f = same; let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nstruct Op { run: fn(&str) -> &str }\nfn main() { let k; { let t = String::from(\"temp\"); let o = Op { run = same }; k = (o.run)(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nfn main() { let fs: [1 of fn(&str) -> &str] = [same]; let k; { let t = String::from(\"temp\"); k = fs[0](t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nalias Pick = fn(&str) -> &str;\nfn main() { let p: Pick = same; let g = p; let k; { let t = String::from(\"temp\"); k = g(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    prints(
+        r#"
+fn same(s: &str) -> &str { s }
+struct Op { run: fn(&str) -> &str }
+alias Pick = fn(&str) -> &str;
+fn main() {
+    let t = String::from("temp");
+    let o = Op { run = same };
+    print((o.run)(t.as_str()));
+    let p: Pick = same;
+    print(p(t.as_str()));
+    let fs: [1 of fn(&str) -> &str] = [same];
+    print(fs[0](t.as_str()));
+}
+"#,
+        "temp\ntemp\ntemp",
+    );
+    prints(
+        r#"
+fn keep(s: &static str) -> &static str { s }
+fn count(g: fn(&str) -> &str) -> usize { g("ab").len() }
+fn apply(f: fn(fn(&str) -> &str) -> usize, g: fn(&str) -> &str) -> usize { f(g) }
+fn same(s: &str) -> &str { s }
+fn dup(s: &str) -> &str { s }
+fn main() {
+    let f = keep;
+    print(f("hi"));
+    print(apply(count, same));
+    let g = if true { same } else { dup };
+    print(g("xy"));
+}
+"#,
+        "hi\n2\nxy",
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

@@ -249,6 +249,36 @@ pub struct Sig {
     pub ret: Ty,
 }
 
+impl Sig {
+    /// The function pointer type of this function used as a value. Its named regions become
+    /// the ones it quantifies (`Region::Bound`). A generic function or a method has no such
+    /// type yet.
+    pub fn as_value(&self) -> Option<Ty> {
+        if !self.type_params.is_empty() || self.receiver.is_some() {
+            return None;
+        }
+        let mut order: Vec<String> = Vec::new();
+        let mut bind = |t: &Ty| {
+            t.map_regions(&mut |r| match r {
+                Region::Named(n) => {
+                    let i = order.iter().position(|x| x == n).unwrap_or_else(|| {
+                        order.push(n.clone());
+                        order.len() - 1
+                    });
+                    Region::Bound(i)
+                }
+                r => r.clone(),
+            })
+        };
+        let params = self.params.iter().map(&mut bind).collect();
+        let ret = bind(&self.ret);
+        Some(Ty::Fn {
+            params,
+            ret: Box::new(ret),
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Adt {
     /// Each parameter and whether it is a region.
