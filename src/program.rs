@@ -1434,7 +1434,11 @@ impl Program {
                 return true;
             }
             self.solving.borrow_mut().push(key);
-            let nargs: Vec<Ty> = n.args.iter().map(|a| a.subst(args)).collect();
+            let nargs: Vec<Ty> = n
+                .args
+                .iter()
+                .map(|a| self.normal(&a.subst(args), env))
+                .collect();
             let found = self.implements(&ty, n.trait_, &nargs, env).is_some();
             self.solving.borrow_mut().pop();
             found

@@ -304,26 +304,47 @@ fn main() { print(outer(s)); }
     );
 }
 
-#[test]
-fn an_associated_result_type_from_a_requirement_is_deduced() {
-    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`, now types (`check`
-    // accepts it). The interpreter does not run a user `Iterator` impl with a function
-    // field yet, so running stops with the exact reason (never a type error).
-    let src = r#"
+/// A custom `Iterator` whose `Item` comes from a function field's result. Shared by the
+/// cases below; each gives its own `main`.
+const CUSTOM_ITER: &str = r#"
 move struct M<I, F> { it: I, f: F }
 impl<I needs Iterator, U, F needs FnMut<fn(I::Item) -> U>> Iterator on M<I, F> with Item = U {
     fn next(mut self) -> Option<U> { match self.it.next() { Some(x) => Some((self.f)(x)), None => None } }
 }
 fn e(x: i32) -> i32 { x * 2 }
-fn main() { let m = M { it = 0..3, f = e }; for x in m { print(x); } }
+fn d(x: &i32) -> i32 { *x * 2 }
 "#;
-    match execute(src).0 {
-        Ended::Unsupported(_, what) => assert!(
-            what.contains("Iterator") && what.contains('M'),
-            "unexpected reason: {what}"
+
+#[test]
+fn a_custom_iterator_deduces_its_item_from_the_function() {
+    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`.
+    let run = |main: &str| format!("{CUSTOM_ITER}fn main() {{ {main} }}");
+    prints(
+        &run("let m = M { it = 0..3, f = e }; for x in m { print(x); }"),
+        "0\n2\n4",
+    );
+    prints(
+        &run(
+            "let v = Vec::from([1, 2, 3]); let mut m = M { it = v.iter(), f = d }; print(m.next().unwrap_or(0));",
         ),
-        other => panic!("expected code 3 with a reason, got {other:?}"),
-    }
+        "2",
+    );
+    prints(&run("print((M { it = 0..3, f = e }).sum());"), "6");
+    prints(
+        &run("let w = (M { it = 0..3, f = e }).collect::<Vec<i32>>(); print(f\"{w:?}\");"),
+        "[0, 2, 4]",
+    );
+}
+
+#[test]
+fn a_function_whose_parameter_does_not_fit_the_item_is_rejected() {
+    let src = format!(
+        "{CUSTOM_ITER}fn w(x: String) -> i32 {{ 1 }}\nfn main() {{ let s = (M {{ it = 0..3, f = w }}).sum(); print(s); }}"
+    );
+    assert!(
+        matches!(execute(&src).0, Ended::Rejected(_)),
+        "a function whose parameter does not fit `I::Item` must be rejected"
+    );
 }
 
 #[test]
