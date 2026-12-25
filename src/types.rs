@@ -24,6 +24,8 @@ pub enum Region {
     /// Not looked at yet: a body is typed first without its regions.
     Erased,
     Static,
+    /// The region of a `dyn` that is written without one: the position decides it (6.7).
+    Default,
     /// A region of a signature: declared, `self`, or one the rules of 6.4 introduce.
     Named(String),
     /// A region that the borrow stage solves for.
@@ -55,6 +57,10 @@ pub enum Ty {
         regions: Vec<Region>,
         args: Vec<Ty>,
     },
+    /// A `dyn` type. Its region says how long what is behind it may be used.
+    Dyn(Region),
+    /// A closure, by the types of what it captures.
+    Closure(Vec<Ty>),
     Param {
         name: String,
         /// Whether a bound makes it Copy, when that is known.
@@ -80,6 +86,7 @@ impl Ty {
                 to,
             } => Ty::reference(region.clone(), *mutable, to.map(f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map(f)).collect()),
+            Ty::Closure(ts) => Ty::Closure(ts.iter().map(|t| t.map(f)).collect()),
             Ty::Array(t) => Ty::Array(Box::new(t.map(f))),
             Ty::Slice(t) => Ty::Slice(Box::new(t.map(f))),
             Ty::Adt {
@@ -117,8 +124,46 @@ impl Ty {
                 regions: regions.iter().map(&mut *f).collect(),
                 args,
             },
+            Ty::Dyn(r) => Ty::Dyn(f(&r)),
             other => other,
         })
+    }
+
+    /// The type without its regions, for a place whose regions are inferred.
+    pub fn erased(&self) -> Ty {
+        self.map_regions(&mut |_| Region::Erased)
+    }
+
+    /// Gives each `dyn` without a region the one of the reference it stands behind, or
+    /// `static` (6.7).
+    fn with_dyn_regions(&self, behind: &Region) -> Ty {
+        match self {
+            Ty::Dyn(Region::Default) => Ty::Dyn(behind.clone()),
+            Ty::Ref {
+                region,
+                mutable,
+                to,
+            } => {
+                let inner = match **to {
+                    Ty::Dyn(_) => region,
+                    _ => &Region::Static,
+                };
+                Ty::reference(region.clone(), *mutable, to.with_dyn_regions(inner))
+            }
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.with_dyn_regions(behind)).collect()),
+            Ty::Array(t) => Ty::Array(Box::new(t.with_dyn_regions(behind))),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.with_dyn_regions(behind))),
+            Ty::Adt {
+                name,
+                regions,
+                args,
+            } => Ty::Adt {
+                name: name.clone(),
+                regions: regions.clone(),
+                args: args.iter().map(|t| t.with_dyn_regions(behind)).collect(),
+            },
+            other => other.clone(),
+        }
     }
 
     /// Puts arguments in the place of type and region parameters.
@@ -248,10 +293,10 @@ impl Items {
             roles: region_params(&PRELUDE),
             copy_traits: HashMap::new(),
         };
-        items.add(&PRELUDE);
+        items.add(&PRELUDE, true);
         items.hide(file);
         items.roles.extend(region_params(file));
-        items.add(file);
+        items.add(file, false);
         items
     }
 
@@ -292,7 +337,8 @@ impl Items {
         }
     }
 
-    fn add(&mut self, file: &File) {
+    /// In the prelude every written receiver is a contract, as in an exported method.
+    fn add(&mut self, file: &File, exported: bool) {
         for item in &file.items {
             match &item.kind {
                 ItemKind::TypeAlias(a) if a.generics.is_empty() => {
@@ -321,7 +367,7 @@ impl Items {
                     let fields = s
                         .fields
                         .iter()
-                        .map(|f| (f.name.name.clone(), self.ty(&f.ty, &scope)))
+                        .map(|f| (f.name.name.clone(), self.field_ty(&f.ty, &scope)))
                         .collect();
                     self.set_fields(&s.name.name, fields);
                 }
@@ -334,13 +380,14 @@ impl Items {
                         match &v.data {
                             VariantData::Tuple(ts) => {
                                 for (i, t) in ts.iter().enumerate() {
-                                    fields.push((format!("{variant}.{i}"), self.ty(t, &scope)));
+                                    fields
+                                        .push((format!("{variant}.{i}"), self.field_ty(t, &scope)));
                                 }
                             }
                             VariantData::Struct(fs) => {
                                 for f in fs {
                                     let name = format!("{variant}.{}", f.name.name);
-                                    fields.push((name, self.ty(&f.ty, &scope)));
+                                    fields.push((name, self.field_ty(&f.ty, &scope)));
                                 }
                             }
                             VariantData::Unit | VariantData::Discriminant(_) => {}
@@ -353,7 +400,7 @@ impl Items {
                     let sig = self.sig(f, &scope, None, false);
                     self.fns.insert(f.name.name.clone(), Rc::new(sig));
                 }
-                ItemKind::Impl(i) => self.add_impl(i),
+                ItemKind::Impl(i) => self.add_impl(i, exported),
                 _ => {}
             }
         }
@@ -380,7 +427,7 @@ impl Items {
         }
     }
 
-    fn add_impl(&mut self, i: &ImplDecl) {
+    fn add_impl(&mut self, i: &ImplDecl, exported: bool) {
         let scope = self.impl_scope(i);
         let self_ty = scope.self_ty.clone().unwrap_or(Ty::Unknown);
         let key = type_key(&self_ty);
@@ -403,7 +450,7 @@ impl Items {
             let mut inner = self.scope(&[&i.generics, &f.generics], scope.self_ty.clone());
             inner.self_ty = scope.self_ty.clone();
             // A trait or an exported method states its receiver; the rest infer it (6.3).
-            let fixed = i.trait_.is_some() || item.vis == Visibility::Pub;
+            let fixed = exported || i.trait_.is_some() || item.vis == Visibility::Pub;
             let sig = Rc::new(self.sig(f, &inner, Some(key), fixed));
             self.methods
                 .entry((key.clone(), name))
@@ -492,6 +539,8 @@ impl Items {
                             Region::Erased => {
                                 Region::Named(format!("'{}", inputs.len() + own.len()))
                             }
+                            // The default region of a `dyn` is no candidate (6.7).
+                            Region::Default => return Region::Default,
                             r => r.clone(),
                         };
                         own.push(r.clone());
@@ -503,7 +552,7 @@ impl Items {
                         // Keeps the numbering of the regions apart.
                         inputs.extend(own.iter().map(|_| Region::Erased));
                     }
-                    params.push(t);
+                    params.push(t.with_dyn_regions(&Region::Static));
                 }
             }
         }
@@ -523,6 +572,7 @@ impl Items {
                 r => r.clone(),
             }),
         };
+        let ret = ret.with_dyn_regions(&Region::Static);
         Sig {
             name: f.name.name.clone(),
             owner: owner.map(str::to_string),
@@ -533,11 +583,19 @@ impl Items {
         }
     }
 
+    fn field_ty(&self, ty: &Type, scope: &Scope) -> Ty {
+        self.ty(ty, scope).with_dyn_regions(&Region::Static)
+    }
+
     /// The model of a written type. Regions that are not written are `Erased`.
     pub fn ty(&self, ty: &Type, scope: &Scope) -> Ty {
         match &ty.kind {
             TypeKind::Void | TypeKind::RawPtr { .. } => Ty::Scalar,
-            TypeKind::Infer | TypeKind::Dyn { .. } | TypeKind::Opaque(_) => Ty::Unknown,
+            TypeKind::Infer | TypeKind::Opaque(_) => Ty::Unknown,
+            TypeKind::Dyn { region, .. } => Ty::Dyn(match region {
+                None => Region::Default,
+                Some(r) => named_region(&r.name),
+            }),
             TypeKind::Fn { .. } => Ty::Fn,
             TypeKind::Ref {
                 region,
@@ -614,7 +672,7 @@ impl Items {
     /// The type of a field, with the arguments of the type put in.
     pub fn field(&self, ty: &Ty, field: &str) -> Option<Ty> {
         match ty {
-            Ty::Tuple(ts) => ts.get(field.parse::<usize>().ok()?).cloned(),
+            Ty::Tuple(ts) | Ty::Closure(ts) => ts.get(field.parse::<usize>().ok()?).cloned(),
             Ty::Adt {
                 name,
                 regions,
@@ -647,10 +705,10 @@ impl Items {
 
     fn copy(&self, ty: &Ty, open: &mut Vec<String>) -> Option<bool> {
         match ty {
-            Ty::Unknown | Ty::Var(_) | Ty::Str | Ty::Slice(_) => None,
+            Ty::Unknown | Ty::Var(_) | Ty::Str | Ty::Slice(_) | Ty::Dyn(_) => None,
             Ty::Never | Ty::Scalar | Ty::Fn => Some(true),
             Ty::Ref { mutable, .. } => Some(!mutable),
-            Ty::Tuple(ts) => self.all_copy(ts.iter(), open),
+            Ty::Tuple(ts) | Ty::Closure(ts) => self.all_copy(ts.iter(), open),
             Ty::Array(t) => self.copy(t, open),
             Ty::Param { copy, .. } => *copy,
             Ty::Adt { name, args, .. } => {

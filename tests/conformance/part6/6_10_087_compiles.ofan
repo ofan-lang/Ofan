@@ -16,7 +16,7 @@ fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
 
 fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
     match t[h].parent {
-        Some(p) => f"{path(t, p)}/{t[h].name}",
+        Some(p) => f"{path(t, p)}/{t[h].name}".to_string(),
         None => t[h].name.clone(),
     }
 }

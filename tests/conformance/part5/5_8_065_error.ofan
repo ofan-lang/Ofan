@@ -1,5 +1,5 @@
 # error: `content` is part of a borrowed value and cannot be moved out of it
-#   help: `keep(&content)` to pass a borrow, or `content.clone()` for an owned copy
+#   help: `keep(content.clone())` for an owned copy, or declare `keep(s: &str)` and pass `&content`
 enum Shape { Circle(f64), Text { content: String } }
 
 fn keep(s: String) {}

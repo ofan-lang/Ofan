@@ -1,6 +1,6 @@
 # compiles
 fn double(x: i32) -> i32 { x * 2 }
-alias Parse = fn(&str) -> Option<i64>;
+alias ParseFn = fn(&str) -> Option<i64>;
 struct Op { name: &static str, run: fn(i32) -> i32 }
 
 fn parse_len(s: &str) -> Option<i64> { Some(s.len() as i64) }
@@ -9,7 +9,7 @@ fn apply_twice<F needs Fn<fn(i32) -> i32>>(f: F, x: i32) -> i32 { f(f(x)) }
 fn main() {
     let f: fn(i32) -> i32 = double;
     let g: fn(i32) -> i32 = fn(x) { x + 1 };    # no captures
-    let p: Parse = parse_len;
+    let p: ParseFn = parse_len;
     let op = Op { name = "double", run = double };
     let y = (op.run)(3);
     let base = 10;

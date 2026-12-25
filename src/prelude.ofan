@@ -25,6 +25,8 @@ fn take<T>(place: &mut T) -> T { todo() }
 fn swap<T>(a: &mut T, b: &mut T) { todo() }
 fn panic<T>(message: T) -> never { todo() }
 fn assert(cond: bool) { todo() }
+fn assert_eq<T>(left: T, right: T) { todo() }
+fn assert_ne<T>(left: T, right: T) { todo() }
 fn assert_msg<T>(cond: bool, message: T) { todo() }
 fn todo() -> never { todo() }
 fn unreachable() -> never { todo() }

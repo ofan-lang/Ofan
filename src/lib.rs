@@ -5,15 +5,19 @@
 //! reject the others with the error the reference gives.
 //!
 //! Today it reads a file (Part 1), parses it (Parts 2 to 5), resolves names (Parts 2.2 to
-//! 3.9), type-checks part of it (starting at 2.1) and finds what each returned borrow
-//! borrows from (6.4). A file with an error in one of these stages is rejected. A file that
-//! passes them is reported as unsupported, because ownership and regions are not checked
-//! yet and inference is only partial.
+//! 3.9), type-checks part of it (starting at 2.1), finds what each returned borrow borrows
+//! from (6.4), and checks moves (6.1, 6.5) and borrows (6.2, 6.7, 6.8). A file with an error
+//! in one of these stages is rejected. A file that passes them is reported as unsupported:
+//! inference is only partial, and the ownership stages say nothing about the values they
+//! cannot type, about uses that stay inside the body of a closure, or about what a stored
+//! format literal borrows.
 
 pub mod ast;
 pub mod body;
+pub mod borrows;
 pub mod diag;
 pub mod lexer;
+pub mod moves;
 pub mod parser;
 pub mod resolve;
 pub mod sources;
@@ -73,7 +77,22 @@ pub fn check(source: &str) -> CheckOutcome {
             let mut errors = typeck::check_types(&parsed.file);
             errors.extend(sources::check_sources(&parsed.file));
             if errors.is_empty() {
-                CheckOutcome::Unsupported("ownership and regions are not checked yet")
+                let items = types::Items::collect(&parsed.file);
+                let bodies = body::lower_file(&parsed.file, &items);
+                let borrows = borrows::Rules::new(&items, &bodies);
+                for body in &bodies {
+                    let moves = moves::check_moves(body, &items, &parsed.text);
+                    // A moved place would show up again as a borrow error.
+                    if moves.diags.is_empty() {
+                        errors.extend(borrows.check(body, &moves.ended_moved, &parsed.text));
+                    }
+                    errors.extend(moves.diags);
+                }
+            }
+            if errors.is_empty() {
+                CheckOutcome::Unsupported(
+                    "types, ownership and regions are only partly checked yet",
+                )
             } else {
                 CheckOutcome::Rejected(errors)
             }

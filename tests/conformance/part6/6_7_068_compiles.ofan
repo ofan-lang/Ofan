@@ -4,7 +4,7 @@ struct Request { path: String }
 struct Response { code: u32 }
 
 struct Route { path: &static str, handler: fn(&mut App, &Request) -> Response }   # no region on Route
-alias Parse = fn(&str) -> Option<i64>;
+alias ParseFn = fn(&str) -> Option<i64>;
 
 fn home(app: &mut App, req: &Request) -> Response {
     app.hits += 1;
