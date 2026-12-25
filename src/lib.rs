@@ -12,18 +12,25 @@
 //! types yet is not typed, and the ownership stages say nothing about the values they cannot
 //! type, about uses that stay inside the body of a closure, or about what a stored format
 //! literal borrows.
+//!
+//! `ofan run` executes a program from its typed bodies ([`run`]). It refuses a program that
+//! uses something without support before running any of it.
 
 pub mod ast;
 pub mod body;
 pub mod borrows;
+pub mod code;
 pub mod cover;
 pub mod diag;
 pub mod infer;
 pub mod lexer;
 pub mod moves;
+pub mod native;
+pub mod ops;
 pub mod parser;
 pub mod program;
 pub mod resolve;
+pub mod run;
 pub mod sources;
 pub mod token;
 pub mod tree;

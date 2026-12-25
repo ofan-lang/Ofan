@@ -41,11 +41,12 @@ pub fn type_fn(p: &Program, text: &str, id: FnId) -> Res<Body> {
                     Some(_) => Ty::reference(true, me),
                 };
                 let l = c.declare("self", ty);
-                params.push(Pat::Bind(l));
+                params.push((Pat::Bind(l), c.locals[l].ty));
             }
             ast::Param::Typed { pat, .. } => {
                 let ty = tys.next().cloned().unwrap_or(Ty::Infer);
-                params.push(c.pattern(pat, &ty, Site::Own, false)?);
+                let pat = c.pattern(pat, &ty, Site::Own, false)?;
+                params.push((pat, c.ty(ty)));
             }
         }
     }
@@ -1952,6 +1953,7 @@ impl<'a> Infer<'a> {
             pat,
             iter: Box::new(it),
             next: self.reach(Callee::Trait(iterator, f, vec![me])),
+            item: self.ty(item),
             body: Box::new(body),
         };
         Ok(self.expr(kind, Ty::Void, span))
@@ -2794,7 +2796,7 @@ impl<'a> Infer<'a> {
 
     // ---- the end of the body ----
 
-    fn finish(mut self, params: Vec<Pat>, value: Expr) -> Res<Body> {
+    fn finish(mut self, params: Vec<(Pat, TyId)>, value: Expr) -> Res<Body> {
         for l in &self.literals {
             let fits = match self.closed(&l.ty) {
                 Ty::Int(i) => i.holds(l.value),
