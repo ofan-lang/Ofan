@@ -1,15 +1,22 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Node { visits: i32, edges: Vec<Handle<Node>> }
-
-fn visit_copy(g: &mut Arena<Node>, n: Handle<Node>) {
-    for m in g[n].edges.clone() { g[m].visits += 1; }
+struct Folder {
+    name: String,
+    size: i64,
+    parent: Option<Handle<Folder>>,
+    children: Vec<Handle<Folder>>,
 }
 
-fn visit_positions(g: &mut Arena<Node>, n: Handle<Node>) {
-    for i in 0..g[n].edges.len() {
-        let m = g[n].edges[i];
-        g[m].visits += 1;
+fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
+    let mut sum = t[h].size;
+    for c in &t[h].children { sum += total(t, *c); }
+    sum
+}
+
+fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
+    match t[h].parent {
+        Some(p) => f"{path(t, p)}/{t[h].name}".to_string(),
+        None => t[h].name.clone(),
     }
 }

@@ -1,6 +1,3 @@
-# error: the result of `get` comes from `self` by default; to return `key`, tag both: `fn get<r1>(self, key: &r1 str) -> &r1 str`
-struct Table { name: String }
-
-impl Table {
-    fn get(self, key: &str) -> &str { key }
-}
+# error: `ri` is not declared
+#   help: `fn bad<ri>(a: &ri str)`
+fn bad(a: &ri str) { }

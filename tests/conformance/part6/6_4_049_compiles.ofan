@@ -1,0 +1,38 @@
+# compiles
+struct User { name: String, age: u32 }
+derive Clone on User;
+
+fn find_position(users: &[User], name: &str) -> Option<usize> {      # a position
+    let mut i = 0;
+    while i < users.len() {
+        if users[i].name.as_str() == name { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+struct Directory { users: Vec<User> }
+
+impl Directory {
+    fn find(self, name: &str) -> Option<&User> {                      # a method: borrows from `self`
+        for u in &self.users {
+            if u.name.as_str() == name { return Some(u); }
+        }
+        None
+    }
+}
+
+fn find_copy(users: &[User], name: &str) -> Option<User> {            # a copy
+    for u in users {
+        if u.name.as_str() == name { return Some(u.clone()); }
+    }
+    None
+}
+
+fn main() {
+    let d = Directory { users = Vec::new() };
+    let a = d.find("ana");
+    let all: Vec<User> = Vec::new();
+    let b = find_position(&all, "ana");
+    let c = find_copy(&all, "ana");
+}
