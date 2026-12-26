@@ -1,0 +1,10 @@
+# error: `handler` is a field of `Route`, not a method
+#   help: `(r.handler)(app, req)`
+struct App { hits: u32 }
+struct Request { path: String }
+struct Response { code: u32 }
+struct Route { handler: fn(&mut App, &Request) -> Response }
+
+fn serve(r: &Route, app: &mut App, req: &Request) -> Response {
+    r.handler(app, req)
+}

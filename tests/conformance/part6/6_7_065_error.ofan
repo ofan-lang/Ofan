@@ -1,3 +1,0 @@
-# error: `Token` declares no region; write `Token`
-struct Token { kind: u8 }
-fn count(t: Token<..>) { }

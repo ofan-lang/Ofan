@@ -1,0 +1,6 @@
+# error: this moves `self.text`, but `into_text` only borrows `self`
+#   help: `-> &str` with `&self.text`, or `self.text.clone()`, or `move self` if `into_text` consumes the note
+struct Note { text: String }
+impl Note {
+    fn into_text(self) -> String { self.text }
+}

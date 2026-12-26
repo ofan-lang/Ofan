@@ -1,0 +1,10 @@
+# compiles
+struct Request { url: String, retries: i32 }
+impl Request {
+    fn retry(move self) -> Request {
+        let mut r = self;
+        r.retries += 1;
+        r
+    }
+    fn with_retries(move self, n: i32) -> Request { Request { retries = n, ..self } }
+}

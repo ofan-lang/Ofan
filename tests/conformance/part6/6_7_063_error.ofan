@@ -1,5 +1,6 @@
-# error: `Parser` declares a region; write it
-#   help: `Parser<_>` if it relates to nothing else, or `Parser<r1>` with `<r1>` declared
-struct Parser<r1> { src: &r1 str, pos: usize }
+# error: the result of `get` comes from `self` by default; to return `key`, tag both: `fn get<r1>(self, key: &r1 str) -> &r1 str`
+struct Table { name: String }
 
-fn bad(p: &mut Parser) { }
+impl Table {
+    fn get(self, key: &str) -> &str { key }
+}

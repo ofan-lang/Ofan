@@ -1,15 +1,10 @@
-# error: `uart` is destroyed before `g`, and the drop of `g` uses `port`
-#   help: declare `uart` before `g`
-struct Uart { id: u32 }
-impl Uart { fn new() -> Uart { Uart { id = 0 } } }
-
-struct Guard<r1> { port: &r1 mut Uart }
-impl<r1> Drop on Guard<r1> {
-    fn drop(mut self) { self.port.id = 0; }
-}
+# error: `table` promises `static` references, but `add` could store a reference to `name` in it
+#   rule: behind `&mut` the type must be exactly the same
+#   help: write `let mut table: Vec<&str> = ...` and the region is inferred
+fn add<r1>(v: &mut Vec<&r1 str>, s: &r1 str) { v.push(s) }
 
 fn main() {
-    let g;
-    let mut uart = Uart::new();
-    g = Guard { port = &mut uart };
+    let name = String::from("ana");
+    let mut table: Vec<&static str> = Vec::new();
+    add(&mut table, name.as_str());
 }

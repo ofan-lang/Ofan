@@ -1,0 +1,6 @@
+# compiles
+fn total(v: &Vec<i32>) -> i32 {
+    let mut sum = 0;
+    for x in v.iterate() { sum += *x; }     # `Iterable` on `&Vec`: `v` is only borrowed
+    sum
+}
