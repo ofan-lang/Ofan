@@ -605,6 +605,105 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_from_conversion_with_no_single_impl_is_a_gap_or_runs() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    let gap = |src: &str| assert!(matches!(execute(src).0, Ended::Unsupported(..)), "{src}");
+    let w = "struct W<r1> { s: &r1 str }\n";
+    // A: a chain of aliases resolves to the target, so the borrow is kept.
+    rejects(
+        "alias A = Vec<&static str>;\nalias B = A;\nfn main() { let c; { let t = String::from(\"temp\"); c = B::from([t.as_str()]); } print(c[0]); }",
+    );
+    // C: `&T` and `&mut T` are told apart, so one impl fits and the borrow is kept.
+    rejects(&format!(
+        "{w}impl<r1> From<&r1 String> on W<r1> {{ fn from(value: &r1 String) -> W<r1> {{ W {{ s = value.as_str() }} }} }}\nimpl<r1> From<&r1 mut String> on W<r1> {{ fn from(value: &r1 mut String) -> W<r1> {{ W {{ s = \"m\" }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(&t); }} print(w.s); }}"
+    ));
+    // `From::from(x)` whose target is not known at the call: a hole if the result, once the
+    // body is lowered, may hold a reference.
+    gap(&format!(
+        "{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn show(w: W) {{ print(w.s); }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = From::from(t.as_str()); }} show(w); }}"
+    ));
+    // B: two impls the model cannot tell apart, result may hold a reference -> code 3.
+    gap(&format!(
+        "struct P<r1, T> {{ s: &r1 str, t: T }}\n{w}impl<r1> From<P<r1, i32>> on W<r1> {{ fn from(value: P<r1, i32>) -> W<r1> {{ W {{ s = value.s }} }} }}\nimpl<r1> From<P<r1, bool>> on W<r1> {{ fn from(value: P<r1, bool>) -> W<r1> {{ W {{ s = value.s }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(P {{ s = t.as_str(), t = 1 }}); }} print(w.s); }}"
+    ));
+    // D: no impl takes the argument, result may hold a reference -> code 3.
+    gap(&format!(
+        "{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(&t); }} print(w.s); }}"
+    ));
+    // An error in the same file wins over the gap.
+    match execute(&format!("{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn main() {{ let t = String::from(\"x\"); let w = W::from(&t); let n = 1; n = 2; print(w.s); }}")).0 {
+        Ended::Rejected(d) => assert!(d[0].message.contains("not mutable"), "{}", d[0].message),
+        e => panic!("want reject: {e:?}"),
+    }
+}
+
+#[test]
+fn a_from_conversion_resolves_through_refs_the_trait_and_aliases() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    // Two `From` impls for two reference types are told apart, so the borrow is kept.
+    rejects(
+        "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nimpl<r1> From<&r1 String> on W<r1> { fn from(value: &r1 String) -> W<r1> { W { s = value.as_str() } } }\nfn main() { let w; { let t = String::from(\"temp\"); w = W::from(t.as_str()); } print(w.s); }",
+    );
+    // `From::from(x)` with the target known from the expected type.
+    rejects(
+        "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nfn main() { let w: W; { let t = String::from(\"temp\"); w = From::from(t.as_str()); } print(w.s); }",
+    );
+    // An alias of the target type.
+    rejects(
+        "alias Names = Vec<String>;\nfn main() { let mut v = Names::from([String::from(\"a\")]); let r = &v[0]; v.clear(); print(r.as_str()); }",
+    );
+    // Two `From` impls for a type without references keep working (the result holds no borrow).
+    prints(
+        "struct N { v: i32 }\nimpl From<i32> on N { fn from(value: i32) -> N { N { v = value } } }\nimpl From<i64> on N { fn from(value: i64) -> N { N { v = 0 } } }\nfn main() { let n = N::from(5); print(n.v); }",
+        "5",
+    );
+}
+
+#[test]
+fn a_from_conversion_keeps_the_element_borrow() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    // `Vec::from([..])` keeps the borrow of its elements.
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); let r = &v[0]; v.clear(); print(r.as_str()); }",
+    );
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); let r = &v[0]; drop(v); print(r.as_str()); }",
+    );
+    rejects(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); for s in v.iter() { v.clear(); print(s.as_str()); } }",
+    );
+    rejects(
+        "fn main() { let c; { let t = String::from(\"temp\"); let r: Vec<&str> = Vec::from([t.as_str()]); c = r; } print(c[0]); }",
+    );
+    // A user type with two `From` impls: the one for `&str` keeps the borrow.
+    let w = "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nimpl<r1> From<i32> on W<r1> { fn from(value: i32) -> W<r1> { W { s = \"n\" } } }\n";
+    rejects(&format!(
+        "{w}fn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(t.as_str()); }} print(w.s); }}"
+    ));
+    // The moved element still reports the move.
+    match execute("fn main() { let s = String::from(\"a\"); let v = Vec::from([s]); print(s); }").0
+    {
+        Ended::Rejected(d) => assert!(d[0].message.contains("was moved"), "{}", d[0].message),
+        e => panic!("want reject: {e:?}"),
+    }
+    // Valid conversions keep running, and the right impl is chosen by the argument.
+    prints(
+        "fn main() { let mut v = Vec::from([String::from(\"a\")]); print(v[0].as_str()); v.clear(); print(v.len()); }",
+        "a\n0",
+    );
+    prints(
+        "fn main() { let mut a = [1, 2]; let mut v = Vec::from(a); a[0] = 9; v.push(3); print(v.len()); print(a[0]); let e: Vec<i32> = Vec::from([]); print(e.len()); let s = Vec::from([\"a\", \"b\"]); print(s[1]); }",
+        "3\n9\n0\nb",
+    );
+    prints(
+        &format!(
+            "{w}fn main() {{ let w = W::from(4); print(w.s); let t = String::from(\"temp\"); let v = W::from(t.as_str()); print(v.s); }}"
+        ),
+        "n\ntemp",
+    );
+}
+
+#[test]
 fn a_call_through_a_function_value_is_checked() {
     let rejects = |src: &str, msg: &str| match execute(src).0 {
         Ended::Rejected(d) => assert!(
