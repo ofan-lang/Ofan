@@ -66,6 +66,10 @@ fn check_file(path: &str, source: &str) -> ExitCode {
             eprintln!("note: {why}");
             ExitCode::from(UNSUPPORTED)
         }
+        CheckOutcome::Incomplete(span, why) => {
+            eprintln!("{}: {why}", at(path, source, span));
+            ExitCode::from(UNSUPPORTED)
+        }
     }
 }
 

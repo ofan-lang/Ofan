@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::diag::Span;
+use crate::diag::{Diagnostic, Span};
 use crate::types::{Items, Lookup, Region, Scope, SelfMode, Sig, Ty, type_key};
 
 pub type LocalId = usize;
@@ -209,6 +209,9 @@ pub struct Body {
     pub locals: Vec<Local>,
     pub params: usize,
     pub blocks: Vec<Block>,
+    /// Parts of the body that are not supported yet: the program must not run, but it is not
+    /// rejected. Each gives a span and a reason (code 3).
+    pub holes: Vec<Diagnostic>,
 }
 
 impl Body {
@@ -366,6 +369,7 @@ fn lower_fn(f: &FnDecl, sig: Sig, scope: Scope, items: &Items) -> Option<Body> {
         loops: Vec::new(),
         flexible: Vec::new(),
         result: RESULT,
+        holes: Vec::new(),
     };
     let ret_span = f.ret.as_ref().map_or(f.name.span, |t| t.span);
     lw.local(None, sig.ret.clone(), ret_span, LocalKind::Temp);
@@ -471,6 +475,8 @@ struct Lower<'a> {
     flexible: Vec<Flexible>,
     /// Where `return` puts its value: the result of the function or of a closure.
     result: LocalId,
+    /// Parts not supported yet: the program must not run, but it is not rejected (code 3).
+    holes: Vec<Diagnostic>,
 }
 
 impl Lower<'_> {
@@ -640,6 +646,7 @@ impl Lower<'_> {
             locals: self.locals,
             params,
             blocks,
+            holes: self.holes,
         };
         for f in self.flexible.iter().rev() {
             settle(&mut body, self.items, f);
