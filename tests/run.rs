@@ -617,6 +617,11 @@ fn a_from_conversion_with_no_single_impl_is_a_gap_or_runs() {
     rejects(&format!(
         "{w}impl<r1> From<&r1 String> on W<r1> {{ fn from(value: &r1 String) -> W<r1> {{ W {{ s = value.as_str() }} }} }}\nimpl<r1> From<&r1 mut String> on W<r1> {{ fn from(value: &r1 mut String) -> W<r1> {{ W {{ s = \"m\" }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(&t); }} print(w.s); }}"
     ));
+    // `From::from(x)` whose target is not known at the call: a hole if the result, once the
+    // body is lowered, may hold a reference.
+    gap(&format!(
+        "{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn show(w: W) {{ print(w.s); }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = From::from(t.as_str()); }} show(w); }}"
+    ));
     // B: two impls the model cannot tell apart, result may hold a reference -> code 3.
     gap(&format!(
         "struct P<r1, T> {{ s: &r1 str, t: T }}\n{w}impl<r1> From<P<r1, i32>> on W<r1> {{ fn from(value: P<r1, i32>) -> W<r1> {{ W {{ s = value.s }} }} }}\nimpl<r1> From<P<r1, bool>> on W<r1> {{ fn from(value: P<r1, bool>) -> W<r1> {{ W {{ s = value.s }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(P {{ s = t.as_str(), t = 1 }}); }} print(w.s); }}"

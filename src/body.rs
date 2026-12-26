@@ -1788,8 +1788,21 @@ impl Lower<'_> {
     ) -> Option<(Operand, Ty)> {
         let key = match head.name.name.as_str() {
             "Self" => type_key(self.scope.self_ty.as_ref()?)?,
-            // `From::from(x)`: the target is the type expected at the call.
-            "From" => type_key(&self.shallow(expect?))?,
+            // `From::from(x)`: the target is the type expected at the call. When it is not
+            // known here, the result goes in a temporary and the body decides: a hole if its
+            // type may hold a reference.
+            "From" => match expect.map(|e| self.shallow(e)).as_ref().and_then(type_key) {
+                Some(k) => k,
+                None => {
+                    let (op, _) = self.expr(arg, None);
+                    let ty = self.var();
+                    let (res, ty) = self.result(Rvalue::Other(vec![op]), ty, span);
+                    if let Operand::Value(p) = &res {
+                        self.pending_from.push((span, p.local));
+                    }
+                    return Some((res, ty));
+                }
+            },
             // A type name, or an alias that resolves to one.
             n => self.items.from_target(n),
         };

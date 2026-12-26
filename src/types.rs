@@ -419,8 +419,8 @@ pub struct Items {
     pub supertraits: HashMap<String, Vec<String>>,
     /// The traits each type key implements, for a method inherited as a trait default.
     pub impls_trait: HashMap<String, Vec<String>>,
-    /// The `From` impls by target type key and the kind of the argument, so `T::from(x)`
-    /// chooses the one for the type of `x`. `None` when two impls share a kind.
+    /// The `From` impls of each target type, so `T::from(x)` chooses the one whose argument
+    /// type fits the type of `x`.
     from_impls: HashMap<String, Vec<Rc<Sig>>>,
 }
 
@@ -1165,7 +1165,8 @@ pub fn type_key(ty: &Ty) -> Option<String> {
 
 /// Whether a value of type `arg` fits a `From` impl's argument type `param`, where the
 /// impl's own type and region parameters match anything (6.4). The full type is compared, so
-/// `&str` and `&mut str`, or `P<_, i32>` and `P<_, bool>`, are told apart.
+/// `&str` and `&mut str` are told apart. Two scalars are not (the model has one `Scalar`),
+/// so `P<_, i32>` and `P<_, bool>` both fit a scalar argument.
 fn fits(param: &Ty, arg: &Ty, wildcards: &[String]) -> bool {
     match (param, arg) {
         // A parameter of the impl stands for any type.
