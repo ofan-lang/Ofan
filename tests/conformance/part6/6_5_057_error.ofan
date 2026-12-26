@@ -1,0 +1,7 @@
+# error: cannot move `names[0]` out of an index
+#   help: `names[0].clone()`, `&names[0]`, or `take` or `replace`
+fn main() {
+    let mut names: Vec<String> = Vec::new();
+    names.push(String::from("ana"));
+    let n = names[0];
+}

@@ -1,6 +1,6 @@
 # compiles
-struct Table { name: String }
+struct Entity { id: u32 }
 
-impl Table {
-    fn get<r1>(self, key: &r1 str) -> &r1 str { key }
+impl Entity {
+    fn same_borrow(self, other: &self Entity) -> &self Entity { other }
 }

@@ -1,4 +1,10 @@
-# error: `r1` is invariant in `Slot`, not covariant: the field `cell` holds `&r1 mut Vec<&r1 str>`
-#   help: remove the pin, or change the field
-@variance(r1 = covariant)
-pub move struct Slot<r1> { cell: &r1 mut Vec<&r1 str> }
+# error: `t` is destroyed when `main` returns, and the result still borrows it
+#   help: return an owned value
+fn keep(s: &static str) -> &static str { s }
+
+fn main() {
+    let f = keep;
+    let t = String::from("temp");
+    let k = f(t.as_str());
+    print(k);
+}

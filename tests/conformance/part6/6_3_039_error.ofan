@@ -1,6 +1,6 @@
-# error: this moves `self.text`, but `into_text` only borrows `self`
-#   help: `-> &str` with `&self.text`, or `self.text.clone()`, or `move self` if `into_text` consumes the note
-struct Note { text: String }
-impl Note {
-    fn into_text(self) -> String { self.text }
+# error: `self` is not `mut`, so `self.retries` cannot be changed
+#   help: `let mut r = self;` first, and change `r`
+struct Request { url: String, retries: i32 }
+impl Request {
+    fn retry(move self) -> Request { self.retries += 1; self }
 }

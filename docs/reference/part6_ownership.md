@@ -586,6 +586,7 @@ A method names its receiver `self`, `mut self` or `move self`. There is no `&sel
 - `self` reads the receiver. The caller keeps the value.
 - `mut self` writes the receiver. The caller keeps the value, and needs mutable access to it.
 - `move self` consumes the receiver. It is always written. It is the only receiver that takes the value.
+- In a `move self` method, `self` is like a parameter passed by value and written without `mut`: it can be moved, not changed. To change it, bind it first: `let mut s = self;`. What sits behind a `&mut` that `self` holds can be changed.
 - In a method that is not exported and not in a trait or trait impl, a written `self` lets the compiler choose between `self` and `mut self`. It is `mut self` when anything in the body, closures included, needs mutable access to `self` or a place based on it.
 - That covers an assignment or compound assignment, a `&mut` of it, a call whose receiver needs mutable access (a `mut self` method, an in-place operator such as `+=`, or an index assignment), a mutable closure capture, and a `match &mut` over it.
 - Otherwise the method reads.
@@ -622,6 +623,28 @@ impl Counter {
 ```
 
 A Rust-style `&mut self` gets the same error with the help `mut self`. A Rust method that takes `self` by value is written `move self`.
+
+```ofan
+# compiles
+struct Request { url: String, retries: i32 }
+impl Request {
+    fn retry(move self) -> Request {
+        let mut r = self;
+        r.retries += 1;
+        r
+    }
+    fn with_retries(move self, n: i32) -> Request { Request { retries = n, ..self } }
+}
+```
+
+```ofan
+# error: `self` is not `mut`, so `self.retries` cannot be changed
+#   help: `let mut r = self;` first, and change `r`
+struct Request { url: String, retries: i32 }
+impl Request {
+    fn retry(move self) -> Request { self.retries += 1; self }
+}
+```
 
 ### Inference over several methods
 

@@ -1,3 +1,10 @@
-# error: the result of this function type may come from either input, and a function type cannot declare a tag of its own
-#   help: define a trait whose method has its own tag: `fn join<r1>(self, a: &r1 str, b: &r1 str) -> &r1 str`
-fn run<F needs Fn<fn(&str, &str) -> &str>>(f: F) { }
+# error: `handler` is a field of `Route`, not a method
+#   help: `(r.handler)(app, req)`
+struct App { hits: u32 }
+struct Request { path: String }
+struct Response { code: u32 }
+struct Route { handler: fn(&mut App, &Request) -> Response }
+
+fn serve(r: &Route, app: &mut App, req: &Request) -> Response {
+    r.handler(app, req)
+}

@@ -1,0 +1,3 @@
+# error: an exported type states whether it is copied
+#   help: `pub copy struct Span` (inferred Copy today) or `pub move struct Span`
+pub struct Span { a: u32, b: u32 }

@@ -1,6 +1,0 @@
-# compiles
-struct Entity { id: u32 }
-
-impl Entity {
-    fn same_borrow(self, other: &self Entity) -> &self Entity { other }
-}

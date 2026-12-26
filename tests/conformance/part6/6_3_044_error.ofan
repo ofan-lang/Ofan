@@ -1,11 +1,7 @@
-# error: `tick` of `Clock` needs `mut self`, and `c` is not `mut`
-#   help: `let mut c = Clock { n = 0 };`
-#   help: `Loud::tick(c)` for the method of the trait `Loud`
-trait Loud { fn tick(self) -> i32; }
-struct Clock { n: i32 }
-impl Clock { pub fn tick(mut self) -> i32 { self.n += 1; self.n } }
-impl Loud on Clock { fn tick(self) -> i32 { 100 } }
+# error: `str` does not implement Clone
+#   rule: the reference is removed, and `clone` is looked up on `str`
+#   help: `copy s` copies the reference; `s.to_string()` makes a String
 fn main() {
-    let c = Clock { n = 0 };
-    print(c.tick());
+    let s: &str = "hi";
+    let t = s.clone();
 }

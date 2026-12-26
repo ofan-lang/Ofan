@@ -1,14 +1,14 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Hero { hp: i32 }
-derive Clone on Hero;
+struct Unit { hp: i32, dmg: i32, target: Option<Handle<Unit>> }
 
-fn main() {
-    let mut heroes = Arena::new();
-    let ana = heroes.insert(Hero { hp = 10 });
-    let save = heroes.clone();
-    heroes[ana].hp = 0;
-    heroes = save;
-    print(heroes[ana].hp);      # 10
+fn attack(units: &mut Arena<Unit>, h: Handle<Unit>) -> Option<void> {
+    let u = units.get(h)?;
+    let dmg = u.dmg;
+    let t = u.target?;
+    let enemy = units.get_mut(t)?;
+    enemy.hp -= dmg;
+    if enemy.hp <= 0 { units.remove(t); }
+    Some(void)
 }
