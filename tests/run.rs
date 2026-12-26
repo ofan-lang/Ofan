@@ -279,6 +279,75 @@ fn a_program_ends_with_its_code() {
 }
 
 #[test]
+fn a_requirement_result_type_is_known_at_the_call() {
+    prints(
+        r#"
+fn apply<U, F needs FnOnce<fn(i32) -> U>>(f: F, x: i32) -> U { f(x) }
+fn text(n: i32) -> String { f"n{n}".to_string() }
+fn main() { let r = apply(text, 4); print(f"{r.len()}"); }  # `U` is `String` here, not at the end
+"#,
+        "2",
+    );
+}
+
+#[test]
+fn a_requirement_result_type_through_a_parameter() {
+    // `U` comes from `G`'s own `Fn` requirement, through the parameter `g`.
+    prints(
+        r#"
+fn a<U, F needs Fn<fn(i32) -> U>>(f: F, x: i32) -> U { f(x) }
+fn outer<G needs Fn<fn(i32) -> String>>(g: G) -> usize { let r = a(&g, 4); r.len() }
+fn s(x: i32) -> String { x.to_string() }
+fn main() { print(outer(s)); }
+"#,
+        "1",
+    );
+}
+
+/// A custom `Iterator` whose `Item` comes from a function field's result. Shared by the
+/// cases below; each gives its own `main`.
+const CUSTOM_ITER: &str = r#"
+move struct M<I, F> { it: I, f: F }
+impl<I needs Iterator, U, F needs FnMut<fn(I::Item) -> U>> Iterator on M<I, F> with Item = U {
+    fn next(mut self) -> Option<U> { match self.it.next() { Some(x) => Some((self.f)(x)), None => None } }
+}
+fn e(x: i32) -> i32 { x * 2 }
+fn d(x: &i32) -> i32 { *x * 2 }
+"#;
+
+#[test]
+fn a_custom_iterator_deduces_its_item_from_the_function() {
+    // `Item = U`, with `U` from `F needs FnMut<fn(I::Item) -> U>`.
+    let run = |main: &str| format!("{CUSTOM_ITER}fn main() {{ {main} }}");
+    prints(
+        &run("let m = M { it = 0..3, f = e }; for x in m { print(x); }"),
+        "0\n2\n4",
+    );
+    prints(
+        &run(
+            "let v = Vec::from([1, 2, 3]); let mut m = M { it = v.iter(), f = d }; print(m.next().unwrap_or(0));",
+        ),
+        "2",
+    );
+    prints(&run("print((M { it = 0..3, f = e }).sum());"), "6");
+    prints(
+        &run("let w = (M { it = 0..3, f = e }).collect::<Vec<i32>>(); print(f\"{w:?}\");"),
+        "[0, 2, 4]",
+    );
+}
+
+#[test]
+fn a_function_whose_parameter_does_not_fit_the_item_is_rejected() {
+    let src = format!(
+        "{CUSTOM_ITER}fn w(x: String) -> i32 {{ 1 }}\nfn main() {{ let s = (M {{ it = 0..3, f = w }}).sum(); print(s); }}"
+    );
+    assert!(
+        matches!(execute(&src).0, Ended::Rejected(_)),
+        "a function whose parameter does not fit `I::Item` must be rejected"
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

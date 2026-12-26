@@ -2203,8 +2203,9 @@ impl<'a> Infer<'a> {
         }
         let family =
             |tr: TraitId| matches!(self.p.traits[tr].name.as_str(), "Fn" | "FnMut" | "FnOnce");
+        let base = ty.peeled();
         self.env.iter().find_map(|need| match need.args.first() {
-            Some(Ty::Fn(params, ret)) if need.ty == *ty && family(need.trait_) => {
+            Some(Ty::Fn(params, ret)) if need.ty == *base && family(need.trait_) => {
                 Some((params.to_vec(), (**ret).clone()))
             }
             _ => None,
@@ -2277,6 +2278,24 @@ impl<'a> Infer<'a> {
         }
         for n in &sig.needs {
             self.needs.push((n.subst(&t.args), span));
+        }
+        // A type parameter in the signature of an `Fn`, `FnMut` or `FnOnce` requirement is
+        // fixed by the argument that fills it, so the result is known at the call and not
+        // only at the end of the caller's body (parameters fixed, Part 3).
+        for n in &sig.needs {
+            if matches!(
+                self.p.traits[n.trait_].name.as_str(),
+                "Fn" | "FnMut" | "FnOnce"
+            ) && let Some(want) = n.args.first()
+            {
+                let subject = self.deep(&n.ty.subst(&t.args));
+                // The subject is a function pointer, or a parameter whose own requirement
+                // gives the signature (`fn_signature` reads both).
+                if let Some((params, ret)) = self.fn_signature(&subject) {
+                    let actual = Ty::Fn(params.into(), Rc::new(ret));
+                    self.unify(&actual, &want.subst(&t.args));
+                }
+            }
         }
         let ret = self.settled(sig.ret.subst(&t.args));
         let mut ids = Vec::new();
