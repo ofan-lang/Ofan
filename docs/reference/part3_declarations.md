@@ -921,7 +921,7 @@ trait-item  = function ;           (* a body is optional *)
 - A method signature in a trait is a function with `;` in place of the body, or with a body (see Default bodies).
 - The receiver mode is always written in a trait signature: `self`, `mut self` or `move self`. It is never inferred in a trait.
 - `Self` in a trait is the type that implements it.
-- A trait impl is checked against the trait: each method writes the receiver the trait declares. A written `self` is also accepted where the trait declares `mut self`, and it then means `mut self`. Any other mismatch is an error that shows the trait's receiver.
+- A trait impl is checked against the trait: each method writes exactly the receiver the trait declares. Any other receiver is an error that shows the trait's receiver.
 - The methods of a trait carry no order.
 - Constants in traits are not in this version.
 - Calling methods through `dyn Trait` is described in Part 4. `unsafe trait` is described in Part 9.

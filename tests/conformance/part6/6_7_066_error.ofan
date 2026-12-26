@@ -1,5 +1,5 @@
-# error: a field that holds a reference must say how long the reference lives
-#   help: `name: String` if `User` owns its text
-#   help: `name: &static str` if every name is a literal
-#   help: `struct User<r1> { name: &r1 str, age: u32 }` if `User` borrows text that lives elsewhere (Level 2, see 6.7)
-struct User { name: &str, age: u32 }
+# error: `Parser` declares a region; write it
+#   help: `Parser<_>` if it relates to nothing else, or `Parser<r1>` with `<r1>` declared
+struct Parser<r1> { src: &r1 str, pos: usize }
+
+fn bad(p: &mut Parser) { }

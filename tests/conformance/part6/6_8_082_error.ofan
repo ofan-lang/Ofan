@@ -1,15 +1,7 @@
-# error: `uart` is destroyed before `g`, and the drop of `g` uses `port`
-#   help: declare `uart` before `g`
-struct Uart { id: u32 }
-impl Uart { fn new() -> Uart { Uart { id = 0 } } }
+# error: with r1 = static and r2 = r, `helper` needs `r` to outlive `static` (implied by its first parameter)
+fn helper<r1, r2, T>(_: &r1 &r2 void, v: &r2 T) -> &r1 T { v }
 
-struct Guard<r1> { port: &r1 mut Uart }
-impl<r1> Drop on Guard<r1> {
-    fn drop(mut self) { self.port.id = 0; }
-}
-
-fn main() {
-    let g;
-    let mut uart = Uart::new();
-    g = Guard { port = &mut uart };
+fn extend<r, T>(v: &r T) -> &static T {
+    let f: fn(&static &r void, &r T) -> &static T = helper;
+    todo()
 }
