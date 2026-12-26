@@ -605,6 +605,34 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_from_conversion_with_no_single_impl_is_a_gap_or_runs() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    let gap = |src: &str| assert!(matches!(execute(src).0, Ended::Unsupported(..)), "{src}");
+    let w = "struct W<r1> { s: &r1 str }\n";
+    // A: a chain of aliases resolves to the target, so the borrow is kept.
+    rejects(
+        "alias A = Vec<&static str>;\nalias B = A;\nfn main() { let c; { let t = String::from(\"temp\"); c = B::from([t.as_str()]); } print(c[0]); }",
+    );
+    // C: `&T` and `&mut T` are told apart, so one impl fits and the borrow is kept.
+    rejects(&format!(
+        "{w}impl<r1> From<&r1 String> on W<r1> {{ fn from(value: &r1 String) -> W<r1> {{ W {{ s = value.as_str() }} }} }}\nimpl<r1> From<&r1 mut String> on W<r1> {{ fn from(value: &r1 mut String) -> W<r1> {{ W {{ s = \"m\" }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(&t); }} print(w.s); }}"
+    ));
+    // B: two impls the model cannot tell apart, result may hold a reference -> code 3.
+    gap(&format!(
+        "struct P<r1, T> {{ s: &r1 str, t: T }}\n{w}impl<r1> From<P<r1, i32>> on W<r1> {{ fn from(value: P<r1, i32>) -> W<r1> {{ W {{ s = value.s }} }} }}\nimpl<r1> From<P<r1, bool>> on W<r1> {{ fn from(value: P<r1, bool>) -> W<r1> {{ W {{ s = value.s }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(P {{ s = t.as_str(), t = 1 }}); }} print(w.s); }}"
+    ));
+    // D: no impl takes the argument, result may hold a reference -> code 3.
+    gap(&format!(
+        "{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn main() {{ let w; {{ let t = String::from(\"temp\"); w = W::from(&t); }} print(w.s); }}"
+    ));
+    // An error in the same file wins over the gap.
+    match execute(&format!("{w}impl<r1> From<&r1 str> on W<r1> {{ fn from(value: &r1 str) -> W<r1> {{ W {{ s = value }} }} }}\nfn main() {{ let t = String::from(\"x\"); let w = W::from(&t); let n = 1; n = 2; print(w.s); }}")).0 {
+        Ended::Rejected(d) => assert!(d[0].message.contains("not mutable"), "{}", d[0].message),
+        e => panic!("want reject: {e:?}"),
+    }
+}
+
+#[test]
 fn a_from_conversion_resolves_through_refs_the_trait_and_aliases() {
     let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
     // Two `From` impls for two reference types are told apart, so the borrow is kept.

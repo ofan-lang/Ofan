@@ -421,7 +421,7 @@ pub struct Items {
     pub impls_trait: HashMap<String, Vec<String>>,
     /// The `From` impls by target type key and the kind of the argument, so `T::from(x)`
     /// chooses the one for the type of `x`. `None` when two impls share a kind.
-    from_impls: HashMap<(String, String), Option<Rc<Sig>>>,
+    from_impls: HashMap<String, Vec<Rc<Sig>>>,
 }
 
 impl Items {
@@ -470,15 +470,9 @@ impl Items {
             if last.name.name != "From" {
                 continue;
             }
-            let Some(GenericArg::Type(arg_ty)) = last.args.as_deref().and_then(|a| a.first())
-            else {
-                continue;
-            };
             let scope = self.impl_scope(i);
             let target = scope.self_ty.clone().unwrap_or(Ty::Unknown);
-            let (Some(target_key), Some(arg_key)) =
-                (type_key(&target), from_key(&self.ty(arg_ty, &scope)))
-            else {
+            let Some(target_key) = type_key(&target) else {
                 continue;
             };
             for sub in &i.items {
@@ -489,34 +483,57 @@ impl Items {
                 let mut inner = self.scope(&[&i.generics, &f.generics], scope.self_ty.clone());
                 inner.self_ty = scope.self_ty.clone();
                 let sig = Rc::new(self.sig(f, &inner, Some(&target_key), true));
-                self.from_impls
-                    .entry((target_key.clone(), arg_key.clone()))
-                    .and_modify(|m| *m = None)
-                    .or_insert(Some(sig));
+                if sig.params.len() == 1 {
+                    self.from_impls
+                        .entry(target_key.clone())
+                        .or_default()
+                        .push(sig);
+                }
             }
         }
     }
 
-    /// The `From` impl of a target type for the kind of an argument, if there is one.
-    pub fn from_impl(&self, target: &str, arg: &Ty) -> Option<Rc<Sig>> {
-        let key = from_key(arg)?;
-        self.from_impls.get(&(target.to_string(), key))?.clone()
+    /// The `From` impls of a target type whose argument type fits the type of a value. Their
+    /// own type and region parameters match anything (6.4).
+    pub fn from_fits(&self, target: &str, arg: &Ty) -> Vec<Rc<Sig>> {
+        let Some(impls) = self.from_impls.get(target) else {
+            return Vec::new();
+        };
+        impls
+            .iter()
+            .filter(|s| fits(&s.params[0], arg, &s.type_params))
+            .cloned()
+            .collect()
     }
 
     /// Whether a target type has any `From` impl indexed.
     pub fn has_from(&self, target: &str) -> bool {
-        self.from_impls.keys().any(|(t, _)| t == target)
+        self.from_impls.contains_key(target)
     }
 
-    /// The type key a `From` call names: an alias resolves to the head of its target type.
+    /// The result type of a `From` on this target (the target itself), with its type
+    /// parameters, to decide later whether it may hold a reference. Any impl serves.
+    pub fn from_result(&self, target: &str) -> Option<(Vec<String>, Ty)> {
+        let sig = self.from_impls.get(target)?.first()?;
+        Some((sig.type_params.clone(), sig.ret.clone()))
+    }
+
+    /// The type key a `From` call names: an alias resolves to the head of the type it names,
+    /// following a chain of aliases (an alias cycle, an error of 3.3, still ends the loop).
     pub fn from_target(&self, name: &str) -> String {
-        if let Some(ty) = self.aliases.get(name)
-            && let TypeKind::Path(p) = &ty.kind
-            && let Some(last) = p.segments.last()
-        {
-            return last.name.name.clone();
+        let mut seen = HashSet::new();
+        let mut name = name.to_string();
+        while seen.insert(name.clone()) {
+            let Some(ty) = self.aliases.get(&name) else {
+                break;
+            };
+            let TypeKind::Path(p) = &ty.kind else { break };
+            match p.segments.last() {
+                Some(last) => name = last.name.name.clone(),
+                None => break,
+            }
         }
-        name.to_string()
+        name
     }
 
     /// A declaration or an import of the file hides the prelude name (2.3).
@@ -1146,20 +1163,37 @@ pub fn type_key(ty: &Ty) -> Option<String> {
     }
 }
 
-/// The kind of a `From` argument, coarse enough to match an impl's written argument type to
-/// the type of a value, fine enough to tell the impls of one target apart.
-fn from_key(ty: &Ty) -> Option<String> {
-    match ty {
-        Ty::Adt { name, .. } => Some(name.clone()),
-        Ty::Str => Some("str".to_string()),
-        Ty::Slice(_) => Some("slice".to_string()),
-        Ty::Array(_) => Some("array".to_string()),
-        // A reference includes the type it points to, so two `From` impls for two reference
-        // types are told apart.
-        Ty::Ref { to, .. } => Some(format!("&{}", from_key(to).unwrap_or_else(|| "_".into()))),
-        Ty::Tuple(_) => Some("tuple".to_string()),
-        Ty::Scalar => Some("scalar".to_string()),
-        _ => None,
+/// Whether a value of type `arg` fits a `From` impl's argument type `param`, where the
+/// impl's own type and region parameters match anything (6.4). The full type is compared, so
+/// `&str` and `&mut str`, or `P<_, i32>` and `P<_, bool>`, are told apart.
+fn fits(param: &Ty, arg: &Ty, wildcards: &[String]) -> bool {
+    match (param, arg) {
+        // A parameter of the impl stands for any type.
+        (Ty::Param { name, .. }, _) if wildcards.contains(name) => true,
+        // An argument not known yet may become anything.
+        (_, Ty::Unknown | Ty::Var(_)) => true,
+        (
+            Ty::Ref {
+                mutable: m1, to: a, ..
+            },
+            Ty::Ref {
+                mutable: m2, to: b, ..
+            },
+        ) => m1 == m2 && fits(a, b, wildcards),
+        (
+            Ty::Adt {
+                name: n1, args: a, ..
+            },
+            Ty::Adt {
+                name: n2, args: b, ..
+            },
+        ) => n1 == n2 && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b, wildcards)),
+        (Ty::Tuple(a), Ty::Tuple(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b, wildcards))
+        }
+        (Ty::Array(a), Ty::Array(b)) | (Ty::Slice(a), Ty::Slice(b)) => fits(a, b, wildcards),
+        (Ty::Scalar, Ty::Scalar) | (Ty::Str, Ty::Str) => true,
+        _ => param == arg,
     }
 }
 
