@@ -1,11 +1,10 @@
-# error: `units` is borrowed with `&mut` twice, and `a` is used again on line 8
-#   help: `units.get_two_mut(x, y)`
+# error: `g` is changed while the `for` on line 6 still borrows it
+#   help: `for m in g[n].edges.clone()`
+#   help: or `for i in 0..g[n].edges.len()` with `let m = g[n].edges[i];`, which copies nothing
 use std::collections::(Arena, Handle);
 
-struct Unit { hp: i32, dmg: i32 }
+struct Node { visits: i32, edges: Vec<Handle<Node>> }
 
-fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
-    let a = &mut units[x];
-    let b = &mut units[y];
-    b.hp -= a.dmg;
+fn visit(g: &mut Arena<Node>, n: Handle<Node>) {
+    for m in &g[n].edges { g[*m].visits += 1; }
 }

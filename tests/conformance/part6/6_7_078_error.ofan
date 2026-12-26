@@ -1,4 +1,8 @@
-# error: the untagged `&` of this header are one region, and `&str` sits behind `&mut`, where regions must be equal
-#   help: `impl<r1, r2> Size on &r1 mut Vec<&r2 str>`
-trait Size { fn size(self) -> usize; }
-impl Size on &mut Vec<&str> { fn size(self) -> usize { 0 } }
+# error: the closure borrows `name` and `on_click` is `static`
+#   help: `move fn`, `copy fn`, or declare `Button<r1>` with `dyn r1 Fn<fn()>`
+struct Button { on_click: Box<dyn Fn<fn()>>, label: String }
+
+fn main() {
+    let name = String::from("ana");
+    let b = Button { on_click = Box::new(fn() { print(name.as_str()) }), label = String::new() };
+}

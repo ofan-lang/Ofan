@@ -1,7 +1,9 @@
-# error: cannot move `names[0]` out of an index
-#   help: `names[0].clone()`, `&names[0]`, or `take` or `replace`
+# error: `p` is partially moved (`p.name`); it cannot be borrowed as a whole
+struct Person { name: String, age: i32 }
+fn describe(p: &Person) { print(f"{p.age}"); }
+
 fn main() {
-    let mut names: Vec<String> = Vec::new();
-    names.push(String::from("ana"));
-    let n = names[0];
+    let p = Person { name = String::from("ana"), age = 30 };
+    let n = p.name;
+    describe(&p);
 }

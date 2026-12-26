@@ -1,8 +1,12 @@
 # compiles
-struct Tile { alive: bool }
-struct Grid { tiles: Vec<Tile>, w: usize }
-trait Lookup with Item { fn first(self) -> Option<Self::Item>; }
+struct Button { on_click: Box<dyn Fn<fn()>>, label: String }      # static: no region parameters
 
-impl Lookup on &Grid with Item = &Tile {           # one region for both `&`
-    fn first(self) -> Option<Self::Item> { self.tiles.get(0) }
+fn make<r1>(label: &r1 str) -> Box<dyn r1 Fn<fn()>> { Box::new(copy fn() { print(label) }) }   # copies the `&r1 str`
+
+struct Handler<r1> { on_key: Box<dyn r1 FnMut<fn(char)>> }        # stores a callback that borrows
+
+struct Ui { buttons: Vec<Button> }
+
+impl Ui {
+    fn each_button(self, f: &mut dyn FnMut<fn(&Button)>) { }       # the dyn takes the region of the &mut
 }

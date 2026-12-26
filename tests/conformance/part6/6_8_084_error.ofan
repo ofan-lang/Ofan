@@ -1,0 +1,7 @@
+# error: with r1 = static and r2 = r, `helper` needs `r` to outlive `static` (implied by its first parameter)
+fn helper<r1, r2, T>(_: &r1 &r2 void, v: &r2 T) -> &r1 T { v }
+
+fn extend<r, T>(v: &r T) -> &static T {
+    let f: fn(&static &r void, &r T) -> &static T = helper;
+    todo()
+}

@@ -1,7 +1,10 @@
-# error: with r1 = static and r2 = r, `helper` needs `r` to outlive `static` (implied by its first parameter)
-fn helper<r1, r2, T>(_: &r1 &r2 void, v: &r2 T) -> &r1 T { v }
+# error: `table` promises `static` references, but `add` could store a reference to `name` in it
+#   rule: behind `&mut` the type must be exactly the same
+#   help: write `let mut table: Vec<&str> = ...` and the region is inferred
+fn add<r1>(v: &mut Vec<&r1 str>, s: &r1 str) { v.push(s) }
 
-fn extend<r, T>(v: &r T) -> &static T {
-    let f: fn(&static &r void, &r T) -> &static T = helper;
-    todo()
+fn main() {
+    let name = String::from("ana");
+    let mut table: Vec<&static str> = Vec::new();
+    add(&mut table, name.as_str());
 }

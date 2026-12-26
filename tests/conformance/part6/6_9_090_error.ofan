@@ -1,3 +1,7 @@
-# error: an exported type states whether it is copied
-#   help: `pub copy struct Span` (inferred Copy today) or `pub move struct Span`
-pub struct Span { a: u32, b: u32 }
+# error: `bump` is exported and its body writes `self`
+#   help: `pub fn bump(mut self)`
+struct Counter { n: u32 }
+
+impl Counter {
+    pub fn bump(self) { self.n += 1; }
+}
