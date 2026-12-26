@@ -508,6 +508,17 @@ impl Items {
         self.from_impls.keys().any(|(t, _)| t == target)
     }
 
+    /// The type key a `From` call names: an alias resolves to the head of its target type.
+    pub fn from_target(&self, name: &str) -> String {
+        if let Some(ty) = self.aliases.get(name)
+            && let TypeKind::Path(p) = &ty.kind
+            && let Some(last) = p.segments.last()
+        {
+            return last.name.name.clone();
+        }
+        name.to_string()
+    }
+
     /// A declaration or an import of the file hides the prelude name (2.3).
     fn hide(&mut self, file: &File) {
         let mut hidden = Vec::new();
@@ -1143,7 +1154,9 @@ fn from_key(ty: &Ty) -> Option<String> {
         Ty::Str => Some("str".to_string()),
         Ty::Slice(_) => Some("slice".to_string()),
         Ty::Array(_) => Some("array".to_string()),
-        Ty::Ref { .. } => Some("ref".to_string()),
+        // A reference includes the type it points to, so two `From` impls for two reference
+        // types are told apart.
+        Ty::Ref { to, .. } => Some(format!("&{}", from_key(to).unwrap_or_else(|| "_".into()))),
         Ty::Tuple(_) => Some("tuple".to_string()),
         Ty::Scalar => Some("scalar".to_string()),
         _ => None,

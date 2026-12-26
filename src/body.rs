@@ -1753,7 +1753,10 @@ impl Lower<'_> {
     ) -> Option<(Operand, Ty)> {
         let key = match head.name.name.as_str() {
             "Self" => type_key(self.scope.self_ty.as_ref()?)?,
-            n => n.to_string(),
+            // `From::from(x)`: the target is the type expected at the call.
+            "From" => type_key(&self.shallow(expect?))?,
+            // A type name, or an alias that resolves to one.
+            n => self.items.from_target(n),
         };
         if !self.items.has_from(&key) {
             return None;

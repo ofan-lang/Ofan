@@ -605,6 +605,28 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_from_conversion_resolves_through_refs_the_trait_and_aliases() {
+    let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
+    // Two `From` impls for two reference types are told apart, so the borrow is kept.
+    rejects(
+        "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nimpl<r1> From<&r1 String> on W<r1> { fn from(value: &r1 String) -> W<r1> { W { s = value.as_str() } } }\nfn main() { let w; { let t = String::from(\"temp\"); w = W::from(t.as_str()); } print(w.s); }",
+    );
+    // `From::from(x)` with the target known from the expected type.
+    rejects(
+        "struct W<r1> { s: &r1 str }\nimpl<r1> From<&r1 str> on W<r1> { fn from(value: &r1 str) -> W<r1> { W { s = value } } }\nfn main() { let w: W; { let t = String::from(\"temp\"); w = From::from(t.as_str()); } print(w.s); }",
+    );
+    // An alias of the target type.
+    rejects(
+        "alias Names = Vec<String>;\nfn main() { let mut v = Names::from([String::from(\"a\")]); let r = &v[0]; v.clear(); print(r.as_str()); }",
+    );
+    // Two `From` impls for a type without references keep working (the result holds no borrow).
+    prints(
+        "struct N { v: i32 }\nimpl From<i32> on N { fn from(value: i32) -> N { N { v = value } } }\nimpl From<i64> on N { fn from(value: i64) -> N { N { v = 0 } } }\nfn main() { let n = N::from(5); print(n.v); }",
+        "5",
+    );
+}
+
+#[test]
 fn a_from_conversion_keeps_the_element_borrow() {
     let rejects = |src: &str| assert!(matches!(execute(src).0, Ended::Rejected(_)), "{src}");
     // `Vec::from([..])` keeps the borrow of its elements.
