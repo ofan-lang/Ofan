@@ -1,15 +1,14 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Node { visits: i32, edges: Vec<Handle<Node>> }
+struct Unit { hp: i32, dmg: i32, target: Option<Handle<Unit>> }
 
-fn visit_copy(g: &mut Arena<Node>, n: Handle<Node>) {
-    for m in g[n].edges.clone() { g[m].visits += 1; }
-}
-
-fn visit_positions(g: &mut Arena<Node>, n: Handle<Node>) {
-    for i in 0..g[n].edges.len() {
-        let m = g[n].edges[i];
-        g[m].visits += 1;
-    }
+fn attack(units: &mut Arena<Unit>, h: Handle<Unit>) -> Option<void> {
+    let u = units.get(h)?;
+    let dmg = u.dmg;
+    let t = u.target?;
+    let enemy = units.get_mut(t)?;
+    enemy.hp -= dmg;
+    if enemy.hp <= 0 { units.remove(t); }
+    Some(void)
 }

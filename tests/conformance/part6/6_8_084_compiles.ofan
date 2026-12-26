@@ -1,6 +1,3 @@
 # compiles
-fn main() {
-    let mut names = Vec::new();
-    let a = String::from("ana");
-    names.push(a.as_str());          # dropping a Vec<&str> uses nothing of the &str
-}
+@variance(r1 = covariant)
+pub move struct Name<r1> { text: &r1 str }          # checked: `r1` is covariant

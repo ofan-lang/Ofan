@@ -1,0 +1,11 @@
+# compiles
+use std::collections::(Arena, Handle);
+
+struct Unit { hp: i32, dmg: i32 }
+
+fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
+    if let Some((a, b)) = units.get_two_mut(x, y) {
+        b.hp -= a.dmg;
+        a.hp -= b.dmg;
+    }
+}

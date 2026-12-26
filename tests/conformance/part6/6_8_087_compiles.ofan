@@ -1,0 +1,6 @@
+# compiles
+fn main() {
+    let mut names = Vec::new();
+    let a = String::from("ana");
+    names.push(a.as_str());          # dropping a Vec<&str> uses nothing of the &str
+}
