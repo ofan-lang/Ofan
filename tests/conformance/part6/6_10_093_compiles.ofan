@@ -1,11 +1,22 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Unit { hp: i32, dmg: i32 }
+struct Folder {
+    name: String,
+    size: i64,
+    parent: Option<Handle<Folder>>,
+    children: Vec<Handle<Folder>>,
+}
 
-fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
-    if let Some((a, b)) = units.get_two_mut(x, y) {
-        b.hp -= a.dmg;
-        a.hp -= b.dmg;
+fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
+    let mut sum = t[h].size;
+    for c in &t[h].children { sum += total(t, *c); }
+    sum
+}
+
+fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
+    match t[h].parent {
+        Some(p) => f"{path(t, p)}/{t[h].name}".to_string(),
+        None => t[h].name.clone(),
     }
 }

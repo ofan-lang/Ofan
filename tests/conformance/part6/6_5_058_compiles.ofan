@@ -1,0 +1,18 @@
+# compiles
+struct Builder { a: String, b: String }
+struct Config { a: String, b: String }
+
+impl Builder {
+    fn build(move self) -> Config { Config { a = self.a, b = self.b } }
+}
+
+struct Node { value: i32, next: Option<Box<Node>> }
+
+fn tail(node: Box<Node>) -> Option<Box<Node>> { node.next }     # through the Box, like a field
+
+fn main() {
+    let b = Builder { a = String::from("x"), b = String::from("y") };
+    let c = b.build();
+    let n = Box::new(Node { value = 1, next = None });
+    let t = tail(n);
+}

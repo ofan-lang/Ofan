@@ -1,0 +1,7 @@
+# error: `bump` is written with `self`, but `Bump` declares `mut self`
+#   help: `fn bump(mut self) -> i32`
+trait Bump { fn bump(mut self) -> i32; }
+struct Clicks { n: i32 }
+impl Bump on Clicks {
+    fn bump(self) -> i32 { self.n += 1; self.n }
+}
