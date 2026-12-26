@@ -347,6 +347,263 @@ fn a_function_whose_parameter_does_not_fit_the_item_is_rejected() {
     );
 }
 
+/// A trait, its struct and the impl, shared by the trait-call cases.
+const TRAIT_MESSAGE: &str = r#"
+trait Message { fn get(self) -> &str; fn reset(mut self); }
+struct G { text: String }
+impl Message on G {
+    fn get(self) -> &str { self.text.as_str() }
+    fn reset(mut self) { self.text = String::from("otro"); }
+}
+"#;
+
+#[test]
+fn a_borrow_from_a_trait_call_is_checked() {
+    // `Trait::m(x)`: the result borrows from the receiver, so it cannot outlive it.
+    let bad = format!(
+        "{TRAIT_MESSAGE}fn main() {{ let s; {{ let g = G {{ text = String::from(\"hola\") }}; s = Message::get(&g); }} print(s); }}"
+    );
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a borrow from `Trait::m` that outlives its source must be rejected")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    // The same call that does not outlive its source still runs.
+    let ok = format!(
+        "{TRAIT_MESSAGE}fn main() {{ let g = G {{ text = String::from(\"hola\") }}; let s = Message::get(&g); print(s); }}"
+    );
+    prints(&ok, "hola");
+}
+
+#[test]
+fn a_borrow_through_a_trait_bound_receiver_is_checked() {
+    let case = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ let mut g = G {{ text = String::from(\"hola\") }}; show(&mut g); }}"
+        )
+    };
+    let by_value = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ show(G {{ text = String::from(\"hola\") }}); }}"
+        )
+    };
+
+    // 023a: the borrow from `k.get()` cannot outlive the block that owns `k`.
+    let bad_a =
+        by_value("fn show<M needs Message>(m: M) { let s; { let k = m; s = k.get(); } print(s); }");
+    assert!(
+        matches!(execute(&bad_a).0, Ended::Rejected(_)),
+        "023a must reject"
+    );
+    let ok_a = by_value("fn show<M needs Message>(m: M) { let k = m; let s = k.get(); print(s); }");
+    prints(&ok_a, "hola");
+
+    // 023b: the borrow from `m.get()` is still alive when `m.reset()` changes `m`.
+    let bad_b =
+        case("fn show<M needs Message>(m: &mut M) { let s = m.get(); m.reset(); print(s); }");
+    assert!(
+        matches!(execute(&bad_b).0, Ended::Rejected(_)),
+        "023b must reject"
+    );
+    let ok_b =
+        case("fn show<M needs Message>(m: &mut M) { let s = m.get(); print(s); m.reset(); }");
+    prints(&ok_b, "hola");
+}
+
+#[test]
+fn a_trait_call_uses_the_trait_signature_everywhere() {
+    let rejected = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    // A library trait called as `Trait::m(x)` runs.
+    prints(
+        "fn main() { let s = String::from(\"hola\"); let c = Clone::clone(&s); print(c); }",
+        "hola",
+    );
+    // A library-trait call carries the borrows in its result, like the method does.
+    assert!(
+        rejected(
+            "fn main() { let c; { let t = String::from(\"temp\"); let r = Some(t.as_str()); c = Clone::clone(&r); } print(c.unwrap_or(\"x\")); }"
+        ),
+        "a borrow cloned through `Clone::clone` must be checked"
+    );
+    prints(
+        "fn main() { let t = String::from(\"temp\"); let r = Some(t.as_str()); let c = Clone::clone(&r); print(c.unwrap_or(\"x\")); }",
+        "temp",
+    );
+    // A supertrait method reached through a bound keeps its borrow.
+    assert!(
+        rejected(
+            r#"
+trait Base { fn tag(self) -> &str; }
+trait Ext needs Base { fn more(self) -> i32; }
+struct G { text: String }
+impl Base on G { fn tag(self) -> &str { self.text.as_str() } }
+impl Ext on G { fn more(self) -> i32 { 1 } }
+fn show<T needs Ext>(x: T) { let s; { let k = x; s = k.tag(); } print(s); }
+fn main() { show(G { text = String::from("hi") }); }
+"#
+        ),
+        "a supertrait method borrow must be checked"
+    );
+    // A generic trait method keeps its borrow.
+    assert!(
+        rejected(
+            r#"
+trait Show { fn label<T needs Display>(self, x: T) -> &str; }
+struct G { text: String }
+impl Show on G { fn label<T needs Display>(self, x: T) -> &str { self.text.as_str() } }
+fn run<M needs Show>(m: M) { let s; { let k = m; s = k.label(1); } print(s); }
+fn main() { run(G { text = String::from("hi") }); }
+"#
+        ),
+        "a generic trait method borrow must be checked"
+    );
+    // A requirement written on the impl, not the method, still checks the borrow.
+    assert!(
+        rejected(
+            r#"
+trait Get { fn get(self) -> &str; }
+struct W<T> { text: String, x: T }
+impl<T needs Display> Get on W<T> { fn get(self) -> &str { self.text.as_str() } }
+fn run<M needs Get>(m: M) { let s; { let k = m; s = k.get(); } print(s); }
+fn main() { run(W { text = String::from("hi"), x = 1 }); }
+"#
+        ),
+        "a method whose requirement is on the impl must be checked"
+    );
+    // Two requirements that declare the same method: not chosen (reported as ambiguous).
+    assert!(
+        rejected(
+            r#"
+trait A { fn go(self) -> i32; }
+trait B { fn go(self) -> i32; }
+struct G {}
+impl A on G { fn go(self) -> i32 { 1 } }
+impl B on G { fn go(self) -> i32 { 2 } }
+fn run<T needs A + B>(x: T) -> i32 { x.go() }
+fn main() { print(run(G {})); }
+"#
+        ),
+        "a method named by two requirements must not be chosen"
+    );
+}
+
+#[test]
+fn a_method_named_with_the_type_in_front_is_checked() {
+    let rejected = |src: String| matches!(execute(&src).0, Ended::Rejected(_));
+    // `G::get(&g)` on a concrete type.
+    assert!(
+        rejected(format!(
+            "{TRAIT_MESSAGE}fn main() {{ let s; {{ let g = G {{ text = String::from(\"hola\") }}; s = G::get(&g); }} print(s); }}"
+        )),
+        "G::get(&g) that outlives its source must be rejected"
+    );
+    prints(
+        &format!(
+            "{TRAIT_MESSAGE}fn main() {{ let g = G {{ text = String::from(\"hola\") }}; let s = G::get(&g); print(s); }}"
+        ),
+        "hola",
+    );
+    // `M::get(&k)` on a trait-bound parameter.
+    assert!(
+        rejected(format!(
+            "{TRAIT_MESSAGE}fn show<M needs Message>(m: M) {{ let s; {{ let k = m; s = M::get(&k); }} print(s); }}\nfn main() {{ show(G {{ text = String::from(\"hola\") }}); }}"
+        )),
+        "M::get(&k) that outlives its source must be rejected"
+    );
+    // `M::mk(..)`: an associated function with no receiver, through a parameter.
+    let mk = r#"
+trait Mk { fn mk<r>(s: &r str) -> &r str; }
+struct N { n: i32 }
+impl Mk on N { fn mk<r>(s: &r str) -> &r str { s } }
+"#;
+    assert!(
+        rejected(format!(
+            "{mk}fn f<M needs Mk>(m: M) {{ let s; {{ let t = String::from(\"t\"); s = M::mk(t.as_str()); }} print(s); }}\nfn main() {{ f(N {{ n = 1 }}); }}"
+        )),
+        "M::mk whose result outlives its argument must be rejected"
+    );
+    // `T::get(&g)`: a method inherited as a trait default, named with the type in front.
+    let raw = "trait Raw { fn raw(self) -> &str; fn get(self) -> &str { self.raw() } }\nstruct T { t: String }\nimpl Raw on T { fn raw(self) -> &str { self.t.as_str() } }\n";
+    assert!(
+        rejected(format!(
+            "{raw}fn main() {{ let s; {{ let g = T {{ t = String::from(\"a\") }}; s = T::get(&g); }} print(s); }}"
+        )),
+        "T::get(&g) for an inherited default must be rejected"
+    );
+    prints(
+        &format!(
+            "{raw}fn main() {{ let g = T {{ t = String::from(\"a\") }}; let s = T::get(&g); print(s); }}"
+        ),
+        "a",
+    );
+}
+
+#[test]
+fn an_inherited_default_method_is_checked_on_the_concrete_type() {
+    let raw = r#"
+trait Raw { fn raw(self) -> &str; fn get(self) -> &str { self.raw() } }
+struct T { t: String }
+"#;
+    let impl_plain = "impl Raw on T { fn raw(self) -> &str { self.t.as_str() } }\n";
+    // The inherited `get` returns a borrow of `self`, so it cannot outlive it.
+    let bad = format!(
+        "{raw}{impl_plain}fn main() {{ let s; {{ let g = T {{ t = String::from(\"a\") }}; s = g.get(); }} print(s); }}"
+    );
+    assert!(
+        matches!(execute(&bad).0, Ended::Rejected(_)),
+        "an inherited default method borrow must be checked"
+    );
+    prints(
+        &format!(
+            "{raw}{impl_plain}fn main() {{ let g = T {{ t = String::from(\"a\") }}; let s = g.get(); print(s); }}"
+        ),
+        "a",
+    );
+    // An own method of the type wins over the inherited default.
+    prints(
+        &format!(
+            "{raw}impl Raw on T {{ fn raw(self) -> &str {{ self.t.as_str() }} fn get(self) -> &str {{ \"own\" }} }}\nfn main() {{ let g = T {{ t = String::from(\"a\") }}; print(g.get()); }}"
+        ),
+        "own",
+    );
+}
+
+#[test]
+fn a_trait_bound_parameter_inside_a_box_is_checked() {
+    let case = |show: &str| {
+        format!(
+            "{TRAIT_MESSAGE}{show}\nfn main() {{ show(Box::new(G {{ text = String::from(\"hola\") }})); }}"
+        )
+    };
+    let bad =
+        case("fn show<M needs Message>(mut k: Box<M>) { let s = k.get(); k.reset(); print(s); }");
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a borrow through a parameter in a Box must be checked")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    prints(
+        &case("fn show<M needs Message>(mut k: Box<M>) { let s = k.get(); print(s); k.reset(); }"),
+        "hola",
+    );
+}
+
+#[test]
+fn a_trait_default_method_body_is_checked() {
+    let me = |go: &str| {
+        format!(
+            "trait Me {{ fn get(self) -> &str; fn reset(mut self); {go} }}\nstruct H {{ text: String }}\nimpl Me on H {{ fn get(self) -> &str {{ self.text.as_str() }} fn reset(mut self) {{ self.text = String::from(\"otro\"); }} }}\nfn main() {{ let mut h = H {{ text = String::from(\"hola\") }}; h.go(); }}"
+        )
+    };
+    let bad = me("fn go(mut self) { let s = self.get(); self.reset(); print(s); }");
+    let Ended::Rejected(d) = execute(&bad).0 else {
+        panic!("a default body that changes self while a borrow is alive must be rejected")
+    };
+    assert!(d[0].message.contains("still borrows"), "{}", d[0].message);
+    prints(
+        &me("fn go(mut self) { let s = self.get(); print(s); self.reset(); }"),
+        "hola",
+    );
+}
+
 #[test]
 fn function_pointers_are_values_that_run() {
     prints(

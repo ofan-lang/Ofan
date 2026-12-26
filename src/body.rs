@@ -327,6 +327,17 @@ pub fn lower_file(file: &File, items: &Items) -> Vec<Body> {
                     out.extend(lower_fn(f, sig, scope, items));
                 }
             }
+            // A trait's default method bodies are checked with `Self` bound by the trait.
+            ItemKind::Trait(t) => {
+                for method in &t.items {
+                    let ItemKind::Fn(f) = &method.kind else {
+                        continue;
+                    };
+                    let scope = items.trait_scope(t, &f.generics);
+                    let sig = items.sig(f, &scope, Some(&t.name.name), true);
+                    out.extend(lower_fn(f, sig, scope, items));
+                }
+            }
             _ => {}
         }
     }
@@ -1592,36 +1603,72 @@ impl Lower<'_> {
             }
             return self.result(Rvalue::Make(parts), ty, span);
         }
-        let sig = match path.segments.as_slice() {
-            [f] => self.items.fns.get(&f.name.name).cloned(),
-            [t, f] => {
-                let key = match t.name.name.as_str() {
-                    "Self" => self.scope.self_ty.as_ref().and_then(type_key),
-                    n => Some(n.to_string()),
-                };
-                match key.map(|k| self.items.method(&k, &f.name.name)) {
-                    Some(Lookup::Found(sig)) => Some(sig),
-                    _ => None,
+        // `Head::m(args)`: the signature comes from a trait, a type parameter's
+        // requirements, or the concrete type. The result is checked like a method call,
+        // with the first argument as the receiver (6.3, 6.4).
+        if let [head, m] = path.segments.as_slice() {
+            let sig = self
+                .items
+                .trait_methods
+                .get(&(head.name.name.clone(), m.name.name.clone()))
+                .cloned()
+                .or_else(|| self.trait_method_for_param(&head.name.name, &m.name.name))
+                .or_else(|| {
+                    let key = match head.name.name.as_str() {
+                        "Self" => self.scope.self_ty.as_ref().and_then(type_key)?,
+                        n => n.to_string(),
+                    };
+                    match self.items.method(&key, &m.name.name) {
+                        Lookup::Found(sig) => Some(sig),
+                        // Not written on the type: it may be inherited as a trait default.
+                        _ => self.items.inherited_method(&key, &m.name.name),
+                    }
+                });
+            if let Some(sig) = sig {
+                if sig.receiver.is_some() {
+                    return self.call_with_receiver(sig, args, expect, span);
+                }
+                if sig.params.len() == args.len() {
+                    let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
+                    return self.known_call(sig, types, Vec::new(), args, expect, span);
                 }
             }
+        }
+        let sig = match path.segments.as_slice() {
+            [f] => self.items.fns.get(&f.name.name).cloned(),
             _ => None,
         };
         match sig {
-            // `Type::method(x)` borrows `x` as the method needs (6.3), which the model
-            // leaves open.
             Some(sig) if sig.receiver.is_none() && sig.params.len() == args.len() => {
                 let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
                 self.known_call(sig, types, Vec::new(), args, expect, span)
             }
-            Some(sig) if sig.receiver.is_some() => {
-                for a in args {
-                    let (place, _) = self.place(a);
-                    self.lost(place, a.span);
-                }
-                self.result(Rvalue::Other(Vec::new()), Ty::Unknown, span)
-            }
             _ => self.unknown_call(args, Vec::new(), span),
         }
+    }
+
+    /// A call that names its method explicitly (`Head::m(x, ..)`): the first argument is the
+    /// receiver, borrowed as the signature says, and the result checked like a method call.
+    fn call_with_receiver(
+        &mut self,
+        sig: Rc<Sig>,
+        args: &[Expr],
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> (Operand, Ty) {
+        if let Some((first, rest)) = args.split_first()
+            && rest.len() == sig.params.len()
+            && let (Some(place), ty) = self.place(first)
+        {
+            let mut place = place;
+            let mut ty = self.shallow(&ty);
+            while let Ty::Ref { to, .. } = &ty {
+                place = place.then(Proj::Deref);
+                ty = self.shallow(to);
+            }
+            return self.call_method(sig, (place, ty, first.span), rest, expect, span);
+        }
+        self.unknown_call(args, Vec::new(), span)
     }
 
     fn known_call(
@@ -1681,6 +1728,37 @@ impl Lower<'_> {
         result
     }
 
+    /// The signature of a method reached through a type parameter's requirements and their
+    /// supertraits. `None` when none, or more than one distinct trait, provides it.
+    fn trait_method_for_param(&self, param: &str, method: &str) -> Option<Rc<Sig>> {
+        let direct = self.scope.reqs.get(param)?;
+        let mut traits: Vec<String> = Vec::new();
+        let mut queue: Vec<String> = direct.clone();
+        while let Some(t) = queue.pop() {
+            if traits.contains(&t) {
+                continue;
+            }
+            if let Some(supers) = self.items.supertraits.get(&t) {
+                queue.extend(supers.iter().cloned());
+            }
+            traits.push(t);
+        }
+        let mut found: Option<Rc<Sig>> = None;
+        for t in &traits {
+            if let Some(sig) = self
+                .items
+                .trait_methods
+                .get(&(t.clone(), method.to_string()))
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(sig.clone());
+            }
+        }
+        found
+    }
+
     fn method_call(
         &mut self,
         receiver: &Expr,
@@ -1700,6 +1778,34 @@ impl Lower<'_> {
             place = place.then(Proj::Deref);
             ty = self.shallow(to);
         }
+        // A receiver whose type is a type parameter, possibly inside a `Box`: resolve the
+        // method through the parameter's requirements and their supertraits (6.3).
+        {
+            let mut p_place = place.clone();
+            let mut p_ty = ty.clone();
+            loop {
+                if let Ty::Param { name: p, .. } = &p_ty
+                    && let Some(sig) = self.trait_method_for_param(p, &name.name)
+                    && sig.receiver.is_some()
+                    && sig.params.len() == args.len()
+                {
+                    return self.call_method(
+                        sig,
+                        (p_place, p_ty, receiver.span),
+                        args,
+                        expect,
+                        span,
+                    );
+                }
+                match &p_ty {
+                    Ty::Adt { name, args: a, .. } if name == "Box" && a.len() == 1 => {
+                        p_place = p_place.then(Proj::Deref);
+                        p_ty = self.shallow(&a[0]);
+                    }
+                    _ => break,
+                }
+            }
+        }
         if name.name == "clone" && args.is_empty() && !matches!(ty, Ty::Str) {
             // A clone has the type of the value and shares nothing but the borrows in it.
             self.emit(StmtKind::Read(place.clone()), receiver.span);
@@ -1716,7 +1822,12 @@ impl Lower<'_> {
             match self.items.method(&key, &name.name) {
                 Lookup::Found(sig) => break sig.receiver.is_some().then_some(sig),
                 Lookup::Unclear => break None,
-                Lookup::Missing => {}
+                // Not written on the type: it may be inherited as a trait default.
+                Lookup::Missing => {
+                    if let Some(sig) = self.items.inherited_method(&key, &name.name) {
+                        break sig.receiver.is_some().then_some(sig);
+                    }
+                }
             }
             let (step, next) = match &ty {
                 Ty::Adt { name, args, .. } if name == "Box" => (Proj::Deref, args[0].clone()),
@@ -1748,7 +1859,20 @@ impl Lower<'_> {
         let Some(sig) = sig.filter(|s| s.params.len() == args.len()) else {
             return self.unknown_call(args, vec![Operand::Peek(place.local)], span);
         };
+        self.call_method(sig, (place, ty, receiver.span), args, expect, span)
+    }
 
+    /// Calls a method on a known receiver place: it borrows the receiver as the signature
+    /// says and models the result the same way a direct call does.
+    fn call_method(
+        &mut self,
+        sig: Rc<Sig>,
+        receiver: (Place, Ty, Span),
+        args: &[Expr],
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> (Operand, Ty) {
+        let (place, ty, rec_span) = receiver;
         let (mode, self_ty) = sig.receiver.clone().expect("a method has a receiver");
         let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
         let map = sig
@@ -1763,43 +1887,43 @@ impl Lower<'_> {
         match mode {
             SelfMode::Take => {
                 // The receiver moves when it is evaluated.
-                let id = self.temp(ty.clone(), receiver.span);
+                let id = self.temp(ty.clone(), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Use(Operand::Value(place))),
-                    receiver.span,
+                    rec_span,
                 );
                 let first = vec![Operand::Value(Place::local(id))];
                 self.known_call(sig, types, first, args, expect, span)
             }
             SelfMode::Read => {
-                let id = self.temp(borrowed(false), receiver.span);
+                let id = self.temp(borrowed(false), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Borrow(Access::Shared, place)),
-                    receiver.span,
+                    rec_span,
                 );
                 let first = vec![Operand::Value(Place::local(id))];
                 self.known_call(sig, types, first, args, expect, span)
             }
             SelfMode::Write | SelfMode::Inferred => {
                 // The place is reserved while the arguments run, and borrowed after them.
-                let held = self.reserve(place.clone(), Some(&sig.name), receiver.span);
+                let held = self.reserve(place.clone(), Some(&sig.name), rec_span);
                 let access = match (mode, &sig.owner) {
                     (SelfMode::Inferred, Some(owner)) => {
                         Access::Receiver(owner.clone(), sig.name.clone())
                     }
                     _ => Access::Mut,
                 };
-                let id = self.temp(borrowed(true), receiver.span);
+                let id = self.temp(borrowed(true), rec_span);
                 let first = vec![Operand::Value(Place::local(id))];
                 let mut ops = first;
                 for (a, t) in args.iter().zip(&sig.params) {
                     let wanted = t.subst(&map, &HashMap::new());
                     ops.push(self.argument(a, &wanted));
                 }
-                self.emit(StmtKind::Peek(held), receiver.span);
+                self.emit(StmtKind::Peek(held), rec_span);
                 self.emit(
                     StmtKind::Assign(Place::local(id), Rvalue::Borrow(access, place)),
-                    receiver.span,
+                    rec_span,
                 );
                 self.known_call(sig, types, ops, &[], expect, span)
             }

@@ -18,6 +18,14 @@ static PRELUDE: LazyLock<File> = LazyLock::new(|| {
         .file
 });
 
+/// The rest of the library. Only its trait method signatures are read here, so a call
+/// through a library trait (`Clone::clone`) is checked like any other.
+static LIBRARY: LazyLock<File> = LazyLock::new(|| {
+    crate::parse(include_str!("library.ofan"))
+        .expect("the library parses")
+        .file
+});
+
 /// The region of a reference, or a region argument of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Region {
@@ -257,6 +265,9 @@ impl Adt {
 pub struct Scope {
     /// Type parameters, and whether their bounds make them Copy.
     pub params: HashMap<String, Option<bool>>,
+    /// The trait requirements of each type parameter, by trait name, from `<...>` or the
+    /// impl header. Used to resolve a method called on a parameter receiver.
+    pub reqs: HashMap<String, Vec<String>>,
     pub self_ty: Option<Ty>,
 }
 
@@ -278,6 +289,13 @@ pub struct Items {
     roles: HashMap<String, Vec<bool>>,
     /// Traits of the file. A bound on one may imply Copy through a supertrait.
     copy_traits: HashMap<String, bool>,
+    /// The signature of each trait method, by (trait name, method name), with `Self` as the
+    /// subject. A call through a trait uses this, never the impl's own signature.
+    pub trait_methods: HashMap<(String, String), Rc<Sig>>,
+    /// The direct supertraits of each trait, by name.
+    pub supertraits: HashMap<String, Vec<String>>,
+    /// The traits each type key implements, for a method inherited as a trait default.
+    pub impls_trait: HashMap<String, Vec<String>>,
 }
 
 impl Items {
@@ -292,8 +310,16 @@ impl Items {
             aliases: HashMap::new(),
             roles: region_params(&PRELUDE),
             copy_traits: HashMap::new(),
+            trait_methods: HashMap::new(),
+            supertraits: HashMap::new(),
+            impls_trait: HashMap::new(),
         };
         items.add(&PRELUDE, true);
+        for item in &LIBRARY.items {
+            if let ItemKind::Trait(t) = &item.kind {
+                items.add_trait(t);
+            }
+        }
         items.hide(file);
         items.roles.extend(region_params(file));
         items.add(file, false);
@@ -347,6 +373,7 @@ impl Items {
                 ItemKind::Trait(t) => {
                     let copy = t.supertraits.iter().any(|b| mentions(b, "Copy"));
                     self.copy_traits.insert(t.name.name.clone(), copy);
+                    self.add_trait(t);
                 }
                 ItemKind::Const(c) => {
                     self.consts.extend(c.name.iter().map(|n| n.name.clone()));
@@ -438,6 +465,17 @@ impl Items {
         {
             adt.has_drop = true;
         }
+        // Which trait each type implements, so a method inherited as a trait default
+        // resolves on the concrete type.
+        if let Some(t) = &i.trait_
+            && let Some(last) = t.segments.last()
+            && let Some(key) = &key
+        {
+            self.impls_trait
+                .entry(key.clone())
+                .or_default()
+                .push(last.name.name.clone());
+        }
         for item in &i.items {
             let ItemKind::Fn(f) = &item.kind else {
                 continue;
@@ -468,6 +506,7 @@ impl Items {
 
     pub fn scope(&self, generics: &[&[GenericEntry]], self_ty: Option<Ty>) -> Scope {
         let mut params: HashMap<String, Option<bool>> = HashMap::new();
+        let mut reqs: HashMap<String, Vec<String>> = HashMap::new();
         for g in generics.iter().flat_map(|g| g.iter()) {
             let (names, bounds): (Vec<&Ident>, _) = match g {
                 GenericEntry::Param { name, bounds, .. } => (vec![name], bounds),
@@ -480,6 +519,7 @@ impl Items {
                 },
             };
             let copy = self.bounds_imply_copy(bounds);
+            let traits = trait_names(bounds);
             for n in names {
                 let old = params.get(&n.name).copied().unwrap_or(Some(false));
                 let both = match (old, copy) {
@@ -488,9 +528,55 @@ impl Items {
                     _ => None,
                 };
                 params.insert(n.name.clone(), both);
+                reqs.entry(n.name.clone())
+                    .or_default()
+                    .extend(traits.iter().cloned());
             }
         }
-        Scope { params, self_ty }
+        Scope {
+            params,
+            reqs,
+            self_ty,
+        }
+    }
+
+    /// The scope of a default method's body in a trait: `Self` is a parameter whose
+    /// requirement is the trait itself, so a call on `self` resolves through it.
+    pub fn trait_scope(&self, t: &TraitDecl, method: &[GenericEntry]) -> Scope {
+        let copy = self.bounds_imply_copy(&t.supertraits);
+        let self_ty = Ty::Param {
+            name: "Self".to_string(),
+            copy,
+        };
+        let mut scope = self.scope(&[&t.generics, method], Some(self_ty));
+        scope.params.insert("Self".to_string(), copy);
+        scope
+            .reqs
+            .insert("Self".to_string(), vec![t.name.name.clone()]);
+        scope
+    }
+
+    /// Records the signatures of a trait's methods, with `Self` as the subject, and its
+    /// direct supertraits.
+    fn add_trait(&mut self, t: &TraitDecl) {
+        let name = t.name.name.clone();
+        self.supertraits
+            .insert(name.clone(), trait_names(&t.supertraits));
+        let copy = self.bounds_imply_copy(&t.supertraits);
+        let self_ty = Ty::Param {
+            name: "Self".to_string(),
+            copy,
+        };
+        for item in &t.items {
+            let ItemKind::Fn(f) = &item.kind else {
+                continue;
+            };
+            let mut inner = self.scope(&[&t.generics, &f.generics], Some(self_ty.clone()));
+            inner.params.insert("Self".to_string(), copy);
+            let sig = Rc::new(self.sig(f, &inner, Some(&name), true));
+            self.trait_methods
+                .insert((name.clone(), f.name.name.clone()), sig);
+        }
     }
 
     fn bounds_imply_copy(&self, bounds: &[Bound]) -> Option<bool> {
@@ -698,6 +784,33 @@ impl Items {
         }
     }
 
+    /// A method a concrete type inherits as a trait default, when its impl does not write
+    /// it. `None` when none, or more than one trait, provides it; an own method wins before
+    /// this is ever asked.
+    pub fn inherited_method(&self, key: &str, name: &str) -> Option<Rc<Sig>> {
+        let mut traits: Vec<String> = Vec::new();
+        let mut queue: Vec<String> = self.impls_trait.get(key).cloned().unwrap_or_default();
+        while let Some(t) = queue.pop() {
+            if traits.contains(&t) {
+                continue;
+            }
+            if let Some(sup) = self.supertraits.get(&t) {
+                queue.extend(sup.iter().cloned());
+            }
+            traits.push(t);
+        }
+        let mut found: Option<Rc<Sig>> = None;
+        for t in &traits {
+            if let Some(sig) = self.trait_methods.get(&(t.clone(), name.to_string())) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(sig.clone());
+            }
+        }
+        found
+    }
+
     /// Whether a type is Copy (6.1), or `None` when the model cannot tell.
     pub fn is_copy(&self, ty: &Ty) -> Option<bool> {
         self.copy(ty, &mut Vec::new())
@@ -792,6 +905,21 @@ fn mentions(bound: &Bound, name: &str) -> bool {
         Bound::Trait { path, .. } => path.segments.last().is_some_and(|s| s.name.name == name),
         Bound::Group { bounds, .. } => bounds.iter().any(|b| mentions(b, name)),
     }
+}
+
+/// The single-segment trait names a list of bounds names.
+fn trait_names(bounds: &[Bound]) -> Vec<String> {
+    let mut out = Vec::new();
+    for b in bounds {
+        match b {
+            Bound::Trait { path, .. } if path.segments.len() == 1 => {
+                out.push(path.segments[0].name.name.clone());
+            }
+            Bound::Group { bounds, .. } => out.extend(trait_names(bounds)),
+            _ => {}
+        }
+    }
+    out
 }
 
 fn is_plain_trait(name: &str) -> bool {
