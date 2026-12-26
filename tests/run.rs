@@ -605,6 +605,219 @@ fn a_trait_default_method_body_is_checked() {
 }
 
 #[test]
+fn a_call_through_a_function_value_is_checked() {
+    let rejects = |src: &str, msg: &str| match execute(src).0 {
+        Ended::Rejected(d) => assert!(
+            d.iter().any(|e| e.message.contains(msg)),
+            "want `{msg}`, got {:?}",
+            d[0].message
+        ),
+        e => panic!("expected reject, got {e:?}"),
+    };
+    rejects(
+        "fn same(s: &str) -> &str { s }\nfn main() { let f = same; let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nstruct Op { run: fn(&str) -> &str }\nfn main() { let k; { let t = String::from(\"temp\"); let o = Op { run = same }; k = (o.run)(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nfn main() { let fs: [1 of fn(&str) -> &str] = [same]; let k; { let t = String::from(\"temp\"); k = fs[0](t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    rejects(
+        "fn same(s: &str) -> &str { s }\nalias Pick = fn(&str) -> &str;\nfn main() { let p: Pick = same; let g = p; let k; { let t = String::from(\"temp\"); k = g(t.as_str()); } print(k); }",
+        "still borrows",
+    );
+    prints(
+        r#"
+fn same(s: &str) -> &str { s }
+struct Op { run: fn(&str) -> &str }
+alias Pick = fn(&str) -> &str;
+fn main() {
+    let t = String::from("temp");
+    let o = Op { run = same };
+    print((o.run)(t.as_str()));
+    let p: Pick = same;
+    print(p(t.as_str()));
+    let fs: [1 of fn(&str) -> &str] = [same];
+    print(fs[0](t.as_str()));
+}
+"#,
+        "temp\ntemp\ntemp",
+    );
+    prints(
+        r#"
+fn keep(s: &static str) -> &static str { s }
+fn count(g: fn(&str) -> &str) -> usize { g("ab").len() }
+fn apply(f: fn(fn(&str) -> &str) -> usize, g: fn(&str) -> &str) -> usize { f(g) }
+fn same(s: &str) -> &str { s }
+fn dup(s: &str) -> &str { s }
+fn main() {
+    let f = keep;
+    print(f("hi"));
+    print(apply(count, same));
+    let g = if true { same } else { dup };
+    print(g("xy"));
+}
+"#,
+        "hi\n2\nxy",
+    );
+}
+
+#[test]
+fn the_requirement_error_distinguishes_the_static_case() {
+    let msg = |src: &str| match execute(src).0 {
+        Ended::Rejected(d) => (d[0].message.clone(), d[0].help.clone()),
+        e => panic!("want reject: {e:?}"),
+    };
+    // 027d: meeting the signature forces the borrow to `static`; the d-message, general help.
+    assert_eq!(
+        msg(
+            "fn same<r1>(s: &r1 str) -> &r1 str { s }\nfn call<r1, F needs Fn<fn(&r1 str) -> &static str>>(f: F, s: &r1 str) -> &static str { f(s) }\nfn main() { let k; { let t = String::from(\"temp\"); k = call(same, t.as_str()); } print(k); }"
+        ),
+        (
+            "`same` is `fn(&r1 str) -> &r1 str`, but `fn(&r1 str) -> &static str` is needed here"
+                .to_string(),
+            Some("pass a function with that signature".to_string())
+        )
+    );
+    // or_else: the result is longer and the rest is equal, so a closure would work.
+    assert_eq!(
+        msg(
+            "fn hi() -> &static str { \"hi\" }\nfn or_else<r1, F needs FnOnce<fn() -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f() } }\nfn main() { let l = String::from(\"x\"); let o: Option<&str> = if l.len() > 9 { Some(l.as_str()) } else { None }; print(or_else(o, hi)); }"
+        ),
+        (
+            "`hi` is `fn() -> &static str`, but `fn() -> &r1 str` is needed here".to_string(),
+            Some("wrap it: `fn() { hi() }`".to_string())
+        )
+    );
+    // The wrap help names the parameters.
+    assert_eq!(
+        msg("fn tag(n: i32) -> &static str { \"t\" }\nfn pick<r1, F needs FnOnce<fn(i32) -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f(1) } }\nfn main() { let l = String::from(\"x\"); let o: Option<&str> = if l.len() > 9 { Some(l.as_str()) } else { None }; print(pick(o, tag)); }").1,
+        Some("wrap it: `fn(a) { tag(a) }`".to_string())
+    );
+    // The error fires even with no name on one side (two chained conversions) or an array.
+    assert_eq!(
+        msg("fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f: fn(&static str) -> &static str = keep; let g: fn(&str) -> &static str = f; let t = String::from(\"temp\"); k = g(t.as_str()); } print(k); }").0,
+        "this function is `fn(&static str) -> &static str`, but `fn(&str) -> &static str` is needed here"
+    );
+    assert_eq!(
+        msg("fn keep(s: [1 of &static str]) -> &static str { s[0] }\nfn main() { let k; { let f: fn([1 of &str]) -> &static str = keep; let t = String::from(\"temp\"); k = f([t.as_str()]); } print(k); }").0,
+        "`keep` is `fn([1 of &static str]) -> &static str`, but `fn([1 of &str]) -> &static str` is needed here"
+    );
+    // 027a asks for `static` by itself: its own message stays.
+    assert_eq!(
+        msg("fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f = keep; let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }").0,
+        "`t` is destroyed when `main` returns, and the result still borrows it"
+    );
+    // The same signature, but with a region that may be `static`, is valid.
+    prints(
+        "fn hi() -> &static str { \"hi\" }\nfn or_else<r1, F needs FnOnce<fn() -> &r1 str>>(o: Option<&r1 str>, f: F) -> &r1 str { match o { Some(s) => s, None => f() } }\nfn main() { print(or_else(None, hi)); }",
+        "hi",
+    );
+}
+
+#[test]
+fn a_function_that_does_not_meet_a_requirement_names_both_signatures() {
+    let src = "fn keep(s: &static str) -> &static str { s }\nfn main() { let k; { let f: fn(&str) -> &static str = keep; let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }";
+    let Ended::Rejected(d) = execute(src).0 else {
+        panic!("027e must be rejected")
+    };
+    assert_eq!(
+        d[0].message,
+        "`keep` is `fn(&static str) -> &static str`, but `fn(&str) -> &static str` is needed here"
+    );
+    assert_eq!(
+        d[0].help.as_deref(),
+        Some("pass a function with that signature")
+    );
+    let src2 = "fn keep(s: &static str) -> &static str { s }\nfn show<F needs Fn<fn(&str) -> &str>>(f: F) { let t = String::from(\"x\"); print(f(t.as_str())); }\nfn main() { show(keep); }";
+    let Ended::Rejected(d) = execute(src2).0 else {
+        panic!("show(keep) must be rejected")
+    };
+    assert_eq!(
+        d[0].message,
+        "`keep` is `fn(&static str) -> &static str`, but `fn(&str) -> &str` is needed here"
+    );
+}
+
+#[test]
+fn forms_that_do_not_run_stay_unsupported() {
+    let code3 = |src: &str| {
+        assert!(
+            matches!(execute(src).0, Ended::Unsupported(..)),
+            "expected code 3 for: {src}"
+        )
+    };
+    // A method used as a value.
+    code3(
+        "struct W { t: String }\nimpl W { fn keep(s: &static str) -> &static str { s } }\nfn main() { let f: fn(&static str) -> &static str = W::keep; let _ = f; }",
+    );
+    code3(
+        "trait Keep { fn text(self) -> &static str; }\nstruct K {}\nimpl Keep on K { fn text(self) -> &static str { \"x\" } }\nfn main() { let f: fn(K) -> &static str = Keep::text; let _ = f; }",
+    );
+    // A generic function used as a value.
+    code3("fn id<T>(x: T) -> T { x }\nfn main() { let f = id; let _ = f; }");
+    // A result written with `needs Fn<...>`.
+    code3("fn mk() -> needs Fn<fn(i32) -> i32> { todo() }\nfn main() { }");
+    // `Box<dyn Fn<...>>`.
+    code3("fn apply(f: Box<dyn Fn<fn(i32) -> i32>>, x: i32) -> i32 { f(x) }\nfn main() { }");
+}
+
+#[test]
+fn a_generic_result_through_a_function_value_is_checked() {
+    let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn apply<T, U, F needs Fn<fn(T) -> U>>(f: F, x: T) -> U { f(x) }\nfn main() { let k; { let t = String::from(\"temp\"); k = apply(same, t.as_str()); } print(k); }"
+        ),
+        "apply must be rejected"
+    );
+    assert!(
+        rejects(
+            "fn put<r1>(f: fn(&r1 str) -> &static str, a: &r1 str) -> &static str { let t = String::from(\"temp\"); f(t.as_str()) }\nfn same(s: &str) -> &str { s }\nfn main() { print(put(same, \"a\")); }"
+        ),
+        "put must be rejected"
+    );
+    assert!(
+        rejects(
+            "fn pick(v: &mut Vec<i32>) -> &mut i32 { &mut v[0] }\nfn main() { let mut v = Vec::from([1, 2]); let f = pick; let a = f(&mut v); let b = f(&mut v); *a += 1; *b += 1; }"
+        ),
+        "two live &mut results must be rejected"
+    );
+    prints(
+        "fn id(s: &str) -> &str { s }\nfn main() { let f = id; let a = String::from(\"long\"); print(f(a.as_str())); { let b = String::from(\"x\"); print(f(b.as_str())); } }",
+        "long\nx",
+    );
+}
+
+#[test]
+fn a_call_through_a_requirement_parameter_is_checked() {
+    let rejects = |src: &str| matches!(execute(src).0, Ended::Rejected(_));
+    // `F needs Fn<fn(&str) -> &str>`: the call uses that signature.
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn call<F needs Fn<fn(&str) -> &str>>(f: F) { let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }\nfn main() { call(same); }"
+        ),
+        "a call through `F needs Fn` must be checked"
+    );
+    // Through `f: &F`.
+    assert!(
+        rejects(
+            "fn same(s: &str) -> &str { s }\nfn h<F needs Fn<fn(&str) -> &str>>(f: &F) { let k; { let t = String::from(\"temp\"); k = f(t.as_str()); } print(k); }\nfn main() { h(&same); }"
+        ),
+        "a call through `&F` must be checked"
+    );
+    // Valid: the result lives as long as the argument.
+    prints(
+        "fn size(s: &str) -> usize { s.len() }\nfn go<F needs Fn<fn(&str) -> usize>>(f: F) -> usize { let t = String::from(\"temp\"); f(t.as_str()) }\nfn main() { print(go(size)); }",
+        "4",
+    );
+}
+
+#[test]
 fn function_pointers_are_values_that_run() {
     prints(
         r#"

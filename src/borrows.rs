@@ -10,13 +10,14 @@
 //! each use of a place is checked against the borrows in force there.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use crate::body::{
     Access, Body, LocalId, LocalKind, Operand, Place, Point, Proj, RESULT, Rvalue, Stmt, StmtKind,
     next_item, operands, project,
 };
 use crate::diag::{Diagnostic, Span, line_col};
-use crate::types::{Items, Region, SelfMode, Sig, Ty};
+use crate::types::{Items, Region, SelfMode, Sig, Ty, Written};
 
 /// What the bodies of a file share.
 pub struct Rules<'a> {
@@ -44,11 +45,13 @@ impl<'a> Rules<'a> {
             body: body.clone(),
             text,
             ended_moved,
+            at: Span { lo: 0, hi: 0 },
             first_point: Vec::new(),
             points: 0,
             free: vec![Region::Static],
             regions: 0,
             edges: Vec::new(),
+            equalities: Vec::new(),
             values: Vec::new(),
             loans: Vec::new(),
             live: Vec::new(),
@@ -106,6 +109,20 @@ impl<'a> Rules<'a> {
     }
 }
 
+/// Whether region `from` must contain region `to`.
+fn reaches(edges: &[(usize, usize)], from: usize, to: usize) -> bool {
+    let mut seen = HashSet::from([from]);
+    let mut work = vec![from];
+    while let Some(r) = work.pop() {
+        for &(a, b) in edges {
+            if a == r && seen.insert(b) {
+                work.push(b);
+            }
+        }
+    }
+    seen.contains(&to)
+}
+
 fn has_region(ty: &Ty) -> bool {
     !regions_of(ty).is_empty()
 }
@@ -116,6 +133,13 @@ fn regions_of(ty: &Ty) -> Vec<Region> {
         out.push(r.clone());
         r.clone()
     });
+    out
+}
+
+/// The regions of a type outside the function types in it, with the quantified ones.
+fn all_regions(ty: &Ty) -> Vec<Region> {
+    let mut out = Vec::new();
+    ty.visit_regions(&mut |r| out.push(r.clone()));
     out
 }
 
@@ -307,6 +331,9 @@ struct Solver<'a> {
     regions: usize,
     /// `(a, b)`: region `a` contains region `b`.
     edges: Vec<(usize, usize)>,
+    /// The edges that come from making a function meet a signature, with the error to give
+    /// when a borrow must last for `static` only because of them (6.8).
+    equalities: Vec<(Range<usize>, Diagnostic)>,
     /// The points of each region, and after them one mark for each region of the
     /// signature that it must outlive.
     values: Vec<Bits>,
@@ -314,6 +341,8 @@ struct Solver<'a> {
     /// The locals in use on entry to each point.
     live: Vec<Bits>,
     diags: Vec<Diagnostic>,
+    /// The span of the statement being related, for a requirement error.
+    at: Span,
 }
 
 impl Solver<'_> {
@@ -448,8 +477,157 @@ impl Solver<'_> {
                     }
                 }
             }
+            (Ty::Fn { .. }, Ty::Fn { .. }) => {
+                self.meets(from, to);
+            }
             _ => {}
         }
+    }
+
+    /// Whether a function of type `given` stands where `asked` is needed: the signatures
+    /// are equal for some choice of the regions that `given` quantifies (6.8).
+    fn meets(&mut self, given: &Ty, asked: &Ty) -> bool {
+        let (
+            Ty::Fn {
+                params: a, ret: x, ..
+            },
+            Ty::Fn {
+                params: b, ret: y, ..
+            },
+        ) = (given, asked)
+        else {
+            return true;
+        };
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        let mut inputs = 0;
+        for (a, b) in a.iter().zip(b).chain([(&**x, &**y)]) {
+            let (l, r) = (all_regions(a), all_regions(b));
+            if l.len() != r.len() {
+                return true;
+            }
+            inputs = left.len();
+            left.extend(l);
+            right.extend(r);
+        }
+        let first = self.edges.len();
+        let mut chosen: HashMap<usize, Region> = HashMap::new();
+        let mut ok = true;
+        // Whether the function gives a longer result than asked and is equal in the rest. A
+        // closure around it then has the signature asked for.
+        let mut wraps = true;
+        for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+            let l = match l {
+                Region::Bound(i) => chosen.entry(i).or_insert_with(|| r.clone()).clone(),
+                l => l,
+            };
+            let longer = i >= inputs
+                && match l {
+                    Region::Static => true,
+                    Region::Var(v) => reaches(&self.edges, v, 0),
+                    _ => false,
+                };
+            wraps &= l == r || longer;
+            match (&l, &r) {
+                (Region::Bound(_), _) | (_, Region::Bound(_)) => ok &= l == r,
+                _ => {
+                    self.outlives(&l, &r);
+                    self.outlives(&r, &l);
+                }
+            }
+        }
+        // The same signature on both sides is a value that moves, not a conversion.
+        let text = |t: &Ty| match t {
+            Ty::Fn { info, .. } => info.text.clone(),
+            _ => None,
+        };
+        let converts = text(given).is_none() || text(given) != text(asked);
+        let error = self.requirement_error(given, asked, wraps);
+        if !ok {
+            // One error per conversion, even if the value flows more than once.
+            if self.diags.iter().all(|d| d.span != self.at) {
+                self.diags.push(error);
+            }
+        } else if converts && self.edges.len() > first {
+            self.equalities.push((first..self.edges.len(), error));
+        }
+        ok
+    }
+
+    /// The error when a function does not meet a function pointer type or an `Fn`
+    /// requirement: it names both signatures as the program writes them (6.8).
+    fn requirement_error(&self, given: &Ty, asked: &Ty, wraps: bool) -> Diagnostic {
+        let info = |t: &Ty| match t {
+            Ty::Fn { info, params, .. } => (info.clone(), params.len()),
+            _ => (Written::default(), 0),
+        };
+        let ((g, count), (a, _)) = (info(given), info(asked));
+        let who = g.name.as_ref().map(|n| format!("`{n}`"));
+        let who = who.unwrap_or_else(|| "this function".to_string());
+        // A type that the text cannot show changes the words, never the verdict.
+        let message = match (g.text, a.text) {
+            (Some(g), Some(a)) => format!("{who} is `{g}`, but `{a}` is needed here"),
+            _ => format!("{who} does not have the signature that is needed here"),
+        };
+        let help = match g.name {
+            Some(f) if wraps && count <= 26 => {
+                let names: Vec<String> = ('a'..='z').take(count).map(String::from).collect();
+                let names = names.join(", ");
+                format!("wrap it: `fn({names}) {{ {f}({names}) }}`")
+            }
+            _ => "pass a function with that signature".to_string(),
+        };
+        Diagnostic::error(self.at, message).with_help(help)
+    }
+
+    /// The error for a region that must last for `static` only because a function had to
+    /// meet a signature. `None` when something else asks for it too.
+    fn forced_static(&self, region: usize) -> Option<Diagnostic> {
+        if self.equalities.is_empty() || !self.values[region].has(self.points) {
+            return None;
+        }
+        let without = |skip: &dyn Fn(usize) -> bool| {
+            let edges = self.edges.iter().enumerate();
+            let edges = edges.filter(|(i, _)| !skip(*i)).map(|(_, e)| *e);
+            reaches(&edges.collect::<Vec<_>>(), region, 0)
+        };
+        if without(&|i| self.equalities.iter().any(|(r, _)| r.contains(&i))) {
+            return None;
+        }
+        // The last one whose edges it needs is the closest to the error.
+        let mut found = self.equalities.iter().rev();
+        let one = found.find(|(r, _)| !without(&|i| r.contains(&i)));
+        one.or(self.equalities.first()).map(|(_, d)| d.clone())
+    }
+
+    /// Relates a call through a value. The regions that its type quantifies are new.
+    fn call_value(&mut self, sig: Option<&Ty>, args: &[Operand], to: &Ty) {
+        let held = match (sig, args.first()) {
+            (Some(s), _) => self.fresh(s),
+            (None, Some(Operand::Copy(p))) => self.ty(p),
+            _ => return,
+        };
+        let Ty::Fn { params, ret, .. } = held else {
+            return;
+        };
+        let mut chosen: HashMap<usize, Region> = HashMap::new();
+        let next = &mut self.regions;
+        let mut open = |t: &Ty| {
+            t.open(&mut |i| {
+                chosen
+                    .entry(i)
+                    .or_insert_with(|| {
+                        *next += 1;
+                        Region::Var(*next - 1)
+                    })
+                    .clone()
+            })
+        };
+        let params: Vec<Ty> = params.iter().map(&mut open).collect();
+        let ret = open(&ret);
+        for (op, param) in args[1..].iter().zip(&params) {
+            self.operand_flow(op, param);
+        }
+        self.flow(&ret, to, false);
     }
 
     fn operand_flow(&mut self, op: &Operand, to: &Ty) {
@@ -466,6 +644,7 @@ impl Solver<'_> {
                 let StmtKind::Assign(to, rv) = &stmt.kind else {
                     continue;
                 };
+                self.at = stmt.span;
                 let to_ty = self.ty(to);
                 match rv {
                     Rvalue::Use(op) => self.operand_flow(op, &to_ty),
@@ -487,6 +666,13 @@ impl Solver<'_> {
                         self.flow(&item, &to_ty, false);
                     }
                     Rvalue::Call { sig, types, args } => self.call(sig, types, args, &to_ty),
+                    Rvalue::CallValue { sig, args } => {
+                        self.call_value(sig.as_ref(), args, &to_ty);
+                    }
+                    Rvalue::Function(ty) => {
+                        let ty = self.instantiate(ty, &HashMap::new(), &mut HashMap::new());
+                        self.flow(&ty, &to_ty, false);
+                    }
                     Rvalue::Other(_) => {}
                 }
             }
@@ -543,7 +729,7 @@ impl Solver<'_> {
     /// regions for the ones it declares.
     fn call(&mut self, sig: &Sig, types: &[Ty], args: &[Operand], to: &Ty) {
         let mut tags = HashMap::new();
-        let types = sig
+        let types: HashMap<String, Ty> = sig
             .type_params
             .iter()
             .cloned()
@@ -561,6 +747,12 @@ impl Solver<'_> {
         for (op, param) in args.iter().zip(&params) {
             let param = self.instantiate(param, &types, &mut tags);
             self.operand_flow(op, &param);
+        }
+        for (p, asked) in &sig.fn_reqs {
+            let asked = self.instantiate(asked, &types, &mut tags);
+            if let Some(given) = types.get(p) {
+                self.meets(&given.clone(), &asked);
+            }
         }
         let ret = self.instantiate(&sig.ret, &types, &mut tags);
         self.flow(&ret, to, false);
@@ -815,6 +1007,9 @@ impl Solver<'_> {
     fn describe(&self, l: usize, place: &Place, how: Use, at: Point, stmt: &Stmt) -> Diagnostic {
         let loan = &self.loans[l];
         let span = stmt.span;
+        if let Some(d) = self.forced_static(loan.region) {
+            return d;
+        }
         // The receiver of a method that writes is only held until its arguments have run.
         let how = match self.call_from(at) {
             Some((sig, _)) if how == Use::Read && self.writes(sig) => Use::Receiver,
@@ -1265,7 +1460,8 @@ impl Solver<'_> {
             if !told.insert(long) {
                 continue;
             }
-            let Some(d) = self.wrong_source(long, short) else {
+            let forced = (short == 0).then(|| self.forced_static(long)).flatten();
+            let Some(d) = forced.or_else(|| self.wrong_source(long, short)) else {
                 continue;
             };
             self.diags.push(d);

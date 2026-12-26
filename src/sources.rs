@@ -409,7 +409,7 @@ fn owned(ret: &Type) -> Option<String> {
 }
 
 /// A type as text, for the simple forms that a help shows.
-fn written(ty: &Type) -> Option<String> {
+pub fn written(ty: &Type) -> Option<String> {
     match &ty.kind {
         TypeKind::Path(p) => {
             let mut out = Vec::new();
@@ -426,6 +426,62 @@ fn written(ty: &Type) -> Option<String> {
                 out.push(s);
             }
             Some(out.join("::"))
+        }
+        TypeKind::Void => Some("void".to_string()),
+        TypeKind::Ref {
+            region,
+            mutable,
+            ty,
+        } => {
+            let tag = match region {
+                Some(r) => format!("{} ", r.name),
+                None => String::new(),
+            };
+            let m = if *mutable { "mut " } else { "" };
+            Some(format!("&{tag}{m}{}", written(ty)?))
+        }
+        TypeKind::Tuple(ts) => {
+            let parts: Option<Vec<String>> = ts.iter().map(written).collect();
+            Some(format!("({})", parts?.join(", ")))
+        }
+        TypeKind::Slice(t) => Some(format!("[{}]", written(t)?)),
+        TypeKind::Array { len, elem } => {
+            let ExprKind::Lit(Lit::Int { text, .. }) = &len.kind else {
+                return None;
+            };
+            Some(format!("[{text} of {}]", written(elem)?))
+        }
+        TypeKind::RawPtr { mutable, ty } => {
+            let m = if *mutable { "mut " } else { "" };
+            Some(format!("*{m}{}", written(ty)?))
+        }
+        TypeKind::Dyn { region, bounds } => {
+            let tag = match region {
+                Some(r) => format!("{} ", r.name),
+                None => String::new(),
+            };
+            let mut names = Vec::new();
+            for b in bounds {
+                let Bound::Trait { path, bindings } = b else {
+                    return None;
+                };
+                if !bindings.is_empty() {
+                    return None;
+                }
+                names.push(written(&Type {
+                    kind: TypeKind::Path(path.clone()),
+                    span: ty.span,
+                })?);
+            }
+            Some(format!("dyn {tag}{}", names.join(" + ")))
+        }
+        TypeKind::Fn { params, ret } => {
+            let ps: Option<Vec<String>> = params.iter().map(written).collect();
+            let r = match ret {
+                Some(r) => format!(" -> {}", written(r)?),
+                None => String::new(),
+            };
+            Some(format!("fn({}){r}", ps?.join(", ")))
         }
         _ => None,
     }
