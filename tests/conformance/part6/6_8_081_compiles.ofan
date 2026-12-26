@@ -1,3 +1,6 @@
 # compiles
-@variance(r1 = covariant)
-pub move struct Name<r1> { text: &r1 str }          # checked: `r1` is covariant
+struct Lexer<r1> { src: &r1 str, pos: usize }
+
+impl<r1> Lexer<r1> {
+    fn rest(self) -> &r1 str { &self.src[self.pos..] }    # through `self.src` the result may last as long as r1
+}

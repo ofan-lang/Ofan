@@ -1,11 +1,14 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Unit { hp: i32, dmg: i32 }
+struct Hero { hp: i32 }
+derive Clone on Hero;
 
-fn duel(units: &mut Arena<Unit>, x: Handle<Unit>, y: Handle<Unit>) {
-    if let Some((a, b)) = units.get_two_mut(x, y) {
-        b.hp -= a.dmg;
-        a.hp -= b.dmg;
-    }
+fn main() {
+    let mut heroes = Arena::new();
+    let ana = heroes.insert(Hero { hp = 10 });
+    let save = heroes.clone();
+    heroes[ana].hp = 0;
+    heroes = save;
+    print(heroes[ana].hp);      # 10
 }

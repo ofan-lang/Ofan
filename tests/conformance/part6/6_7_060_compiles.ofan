@@ -1,2 +1,6 @@
 # compiles
-fn pick_first<r1, r2>(a: &r1 str, b: &r2 str) -> &r1 str { a }
+struct Entity { id: u32 }
+
+impl Entity {
+    fn same_borrow(self, other: &self Entity) -> &self Entity { other }
+}

@@ -1,0 +1,8 @@
+# error: the closure borrows `name` and `on_click` is `static`
+#   help: `move fn`, `copy fn`, or declare `Button<r1>` with `dyn r1 Fn<fn()>`
+struct Button { on_click: Box<dyn Fn<fn()>>, label: String }
+
+fn main() {
+    let name = String::from("ana");
+    let b = Button { on_click = Box::new(fn() { print(name.as_str()) }), label = String::new() };
+}

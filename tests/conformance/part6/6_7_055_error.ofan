@@ -1,3 +1,0 @@
-# error: `ri` is not declared
-#   help: `fn bad<ri>(a: &ri str)`
-fn bad(a: &ri str) { }

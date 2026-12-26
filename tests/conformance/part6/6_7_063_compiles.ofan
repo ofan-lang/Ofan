@@ -1,0 +1,2 @@
+# compiles
+fn pick_first<r1, r2>(a: &r1 str, b: &r2 str) -> &r1 str { a }

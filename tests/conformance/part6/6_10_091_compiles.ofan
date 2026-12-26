@@ -1,14 +1,22 @@
 # compiles
 use std::collections::(Arena, Handle);
 
-struct Hero { hp: i32 }
-derive Clone on Hero;
+struct Folder {
+    name: String,
+    size: i64,
+    parent: Option<Handle<Folder>>,
+    children: Vec<Handle<Folder>>,
+}
 
-fn main() {
-    let mut heroes = Arena::new();
-    let ana = heroes.insert(Hero { hp = 10 });
-    let save = heroes.clone();
-    heroes[ana].hp = 0;
-    heroes = save;
-    print(heroes[ana].hp);      # 10
+fn total(t: &Arena<Folder>, h: Handle<Folder>) -> i64 {
+    let mut sum = t[h].size;
+    for c in &t[h].children { sum += total(t, *c); }
+    sum
+}
+
+fn path(t: &Arena<Folder>, h: Handle<Folder>) -> String {
+    match t[h].parent {
+        Some(p) => f"{path(t, p)}/{t[h].name}".to_string(),
+        None => t[h].name.clone(),
+    }
 }

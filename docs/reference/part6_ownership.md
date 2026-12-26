@@ -665,7 +665,7 @@ impl Note {
 ### Receivers in traits and exported methods
 
 - In a trait, and in an exported method, the written receiver is the contract: `self` reads and `mut self` writes. The body is checked against it.
-- In a trait impl, each method writes the receiver its trait declares. A written `self` is also accepted where the trait declares `mut self`, and it then means `mut self`. Any other mismatch is an error that shows the trait's receiver.
+- In a trait impl, each method writes exactly the receiver the trait declares. Any other receiver is an error that shows the trait's receiver.
 - Exporting a method never changes what its body means. If the method would be `mut self` and is marked `pub`, that is an error that shows `mut self`. See 6.9.
 
 ```ofan
@@ -696,14 +696,15 @@ fn main() {
 1. Every `&` and `&mut` is removed from the type of `x`. That gives `P`. The lookup list is `P`, then what `P` dereferences to: `Box<T>` to `T`, `Vec<T>` to `[T]`, `String` to `str`, `[N of T]` to `[T]`, and `Rc<T>` and `Arc<T>` to `T` with shared access only. Field access `x.f` uses the same list.
 2. At each type of the list, the type's own methods come first, then the methods of the traits in scope (the prelude and the imported ones). The first type that has a candidate wins and hides later types. Two traits that give the same name at one type are an error.
 3. Only functions with a receiver are candidates. An associated function such as `Parse::parse` or `Default::default` is reached only by its path.
-4. A candidate counts only if the place can provide its receiver, when a signature fixes it. `mut self` needs mutable access. `move self` needs ownership, so it does not work through a reference unless the type is Copy, in which case it copies. A method whose receiver is inferred always counts, and the call is checked afterwards.
+4. The name chooses the method. Whether the place is `mut`, owned or borrowed never changes which method a call means. After the choice, the place must provide the receiver, written or inferred. `mut self` needs mutable access. `move self` needs ownership, so it does not work through a reference unless the type is Copy, in which case it copies. When the place cannot provide the receiver, the call is an error, with one exception: if the chosen method belongs to a trait, the same method of the same trait at a reference type of rule 5 is used when the place provides its receiver there.
    Inside a method whose receiver is `self` or `mut self`, `self` and every place based on it never provide ownership; a place of a Copy type provides `move self` by copying. They provide mutable access when the receiver is inferred or written `mut self`, and shared access when it is a contract `self`. Such a place is tried as `&P` first, then as `&mut P` when it has mutable access.
 5. If no type of the list has a candidate, the reference types of the receiver are tried, from the innermost out: `Self` is `&P`, then `&&P`, and so on. This finds `Iterable on &C` and `Iterator on &mut I`. The automatic `clone` of a Copy type is never chosen with a reference as `Self`.
 6. The requirements of a method take no part in the lookup. An unmet requirement is an error at the call.
 7. At a `dyn T`, a method of `T` that cannot be called through `dyn` is not a candidate, but it still hides the methods of the same name at later types, except the same method of `T` through an impl on a later type. When the lookup ends in an error, it is listed with its reason.
 
 - `x.f(args)` is always a method call. A callable field is called as `(x.f)(args)`.
-- An error lists the candidates, the skipped ones with the reason, and the rule applied. When the method exists only in a trait that is not in scope, it suggests the `use`.
+- An error lists the candidates and the rule applied. When the method exists only in a trait that is not in scope, it suggests the `use`.
+- When the place cannot provide the receiver, the error names the method and what is missing. The help gives the fix and, when a trait in scope has a method of the same name for the type, the full form `Trait::m(x)`.
 - When a call reaches a method whose inferred receiver the place cannot provide, the error names the line of the body that forces `mut self` and suggests `&mut` at the caller.
 - `Trait::m(x)` and `Type::m(x)` do no lookup. `x` must be a place of the type that is `Self`. The compiler passes `&x`, `&mut x` or `x` as the receiver of `m` needs.
 - Operators never use this lookup.
@@ -728,6 +729,39 @@ fn main() {
 fn main() {
     let s: &str = "hi";
     let t = s.clone();
+}
+```
+
+```ofan
+# compiles
+fn total(v: &Vec<i32>) -> i32 {
+    let mut sum = 0;
+    for x in v.iterate() { sum += *x; }     # `Iterable` on `&Vec`: `v` is only borrowed
+    sum
+}
+```
+
+```ofan
+# error: `tick` of `Clock` needs `mut self`, and `c` is not `mut`
+#   help: `let mut c = Clock { n = 0 };`
+#   help: `Loud::tick(c)` for the method of the trait `Loud`
+trait Loud { fn tick(self) -> i32; }
+struct Clock { n: i32 }
+impl Clock { pub fn tick(mut self) -> i32 { self.n += 1; self.n } }
+impl Loud on Clock { fn tick(self) -> i32 { 100 } }
+fn main() {
+    let c = Clock { n = 0 };
+    print(c.tick());
+}
+```
+
+```ofan
+# error: `bump` is written with `self`, but `Bump` declares `mut self`
+#   help: `fn bump(mut self) -> i32`
+trait Bump { fn bump(mut self) -> i32; }
+struct Clicks { n: i32 }
+impl Bump on Clicks {
+    fn bump(self) -> i32 { self.n += 1; self.n }
 }
 ```
 

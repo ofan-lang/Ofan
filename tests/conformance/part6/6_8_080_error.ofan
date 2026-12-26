@@ -1,10 +1,10 @@
-# error: `t` is destroyed when `main` returns, and the result still borrows it
-#   help: return an owned value
-fn keep(s: &static str) -> &static str { s }
+# error: `table` promises `static` references, but `add` could store a reference to `name` in it
+#   rule: behind `&mut` the type must be exactly the same
+#   help: write `let mut table: Vec<&str> = ...` and the region is inferred
+fn add<r1>(v: &mut Vec<&r1 str>, s: &r1 str) { v.push(s) }
 
 fn main() {
-    let f = keep;
-    let t = String::from("temp");
-    let k = f(t.as_str());
-    print(k);
+    let name = String::from("ana");
+    let mut table: Vec<&static str> = Vec::new();
+    add(&mut table, name.as_str());
 }
