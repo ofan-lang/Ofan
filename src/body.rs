@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::diag::Span;
+use crate::diag::{Diagnostic, Span};
 use crate::types::{Items, Lookup, Region, Scope, SelfMode, Sig, Ty, type_key};
 
 pub type LocalId = usize;
@@ -209,6 +209,9 @@ pub struct Body {
     pub locals: Vec<Local>,
     pub params: usize,
     pub blocks: Vec<Block>,
+    /// Parts of the body that are not supported yet: the program must not run, but it is not
+    /// rejected. Each gives a span and a reason (code 3).
+    pub holes: Vec<Diagnostic>,
 }
 
 impl Body {
@@ -253,6 +256,18 @@ pub fn project(items: &Items, base: Ty, proj: &[Proj]) -> Ty {
         };
     }
     ty
+}
+
+/// Whether a type may hold a reference, so a value of it could borrow. A type not yet known
+/// counts as yes (6.4).
+fn may_ref(ty: &Ty) -> bool {
+    match ty {
+        Ty::Ref { .. } | Ty::Dyn(_) | Ty::Unknown | Ty::Var(_) | Ty::Param { .. } => true,
+        Ty::Adt { regions, args, .. } => !regions.is_empty() || args.iter().any(may_ref),
+        Ty::Tuple(ts) | Ty::Closure(ts) => ts.iter().any(may_ref),
+        Ty::Array(t) | Ty::Slice(t) => may_ref(t),
+        _ => false,
+    }
 }
 
 fn element(ty: &Ty) -> Option<Ty> {
@@ -366,6 +381,8 @@ fn lower_fn(f: &FnDecl, sig: Sig, scope: Scope, items: &Items) -> Option<Body> {
         loops: Vec::new(),
         flexible: Vec::new(),
         result: RESULT,
+        holes: Vec::new(),
+        pending_from: Vec::new(),
     };
     let ret_span = f.ret.as_ref().map_or(f.name.span, |t| t.span);
     lw.local(None, sig.ret.clone(), ret_span, LocalKind::Temp);
@@ -471,6 +488,11 @@ struct Lower<'a> {
     flexible: Vec<Flexible>,
     /// Where `return` puts its value: the result of the function or of a closure.
     result: LocalId,
+    /// Parts not supported yet: the program must not run, but it is not rejected (code 3).
+    holes: Vec<Diagnostic>,
+    /// `From` conversions with no single matching impl: the temporary that holds the result,
+    /// decided a hole after the body is lowered if its type may hold a reference.
+    pending_from: Vec<(Span, LocalId)>,
 }
 
 impl Lower<'_> {
@@ -633,6 +655,18 @@ impl Lower<'_> {
                 }
             }
         }
+        // A `From` conversion with no single impl is a hole only if its result, with the
+        // types now resolved, may hold a reference (6.4).
+        let mut holes = std::mem::take(&mut self.holes);
+        for (span, local) in std::mem::take(&mut self.pending_from) {
+            if may_ref(&self.deep(&self.locals[local].ty)) {
+                holes.push(Diagnostic::error(
+                    span,
+                    "the `From` impl for this conversion cannot be chosen from the argument"
+                        .to_string(),
+                ));
+            }
+        }
         let mut body = Body {
             name: sig.name,
             signature,
@@ -640,6 +674,7 @@ impl Lower<'_> {
             locals: self.locals,
             params,
             blocks,
+            holes,
         };
         for f in self.flexible.iter().rev() {
             settle(&mut body, self.items, f);
@@ -1636,6 +1671,12 @@ impl Lower<'_> {
         // requirements, or the concrete type. The result is checked like a method call,
         // with the first argument as the receiver (6.3, 6.4).
         if let [head, m] = path.segments.as_slice() {
+            if m.name.name == "from"
+                && args.len() == 1
+                && let Some(r) = self.convert_call(head, &args[0], expect, span)
+            {
+                return r;
+            }
             let sig = self
                 .items
                 .trait_methods
@@ -1732,6 +1773,90 @@ impl Lower<'_> {
         }
         let ret = ret.open(&mut |_| Region::Erased);
         Some(self.result(Rvalue::CallValue { sig, args: ops }, ret, span))
+    }
+
+    /// `T::from(x)`: picks the `From` impl for the kind of `x`, evaluated once, so the
+    /// result keeps the borrow the argument lends. `None` when the type has no `From` impl
+    /// indexed, so the usual resolution runs. An argument whose kind no impl takes is left
+    /// `Unknown` without an error.
+    fn convert_call(
+        &mut self,
+        head: &PathSegment,
+        arg: &Expr,
+        expect: Option<&Ty>,
+        span: Span,
+    ) -> Option<(Operand, Ty)> {
+        let key = match head.name.name.as_str() {
+            "Self" => type_key(self.scope.self_ty.as_ref()?)?,
+            // `From::from(x)`: the target is the type expected at the call. When it is not
+            // known here, the result goes in a temporary and the body decides: a hole if its
+            // type may hold a reference.
+            "From" => match expect.map(|e| self.shallow(e)).as_ref().and_then(type_key) {
+                Some(k) => k,
+                None => {
+                    let (op, _) = self.expr(arg, None);
+                    let ty = self.var();
+                    let (res, ty) = self.result(Rvalue::Other(vec![op]), ty, span);
+                    if let Operand::Value(p) = &res {
+                        self.pending_from.push((span, p.local));
+                    }
+                    return Some((res, ty));
+                }
+            },
+            // A type name, or an alias that resolves to one.
+            n => self.items.from_target(n),
+        };
+        if !self.items.has_from(&key) {
+            return None;
+        }
+        let (op, aty) = self.expr(arg, None);
+        let aty = self.shallow(&aty);
+        let matches = self.items.from_fits(&key, &aty);
+        let [sig] = matches.as_slice() else {
+            // Zero or several impls fit. The result is the target type, with its type
+            // parameters fresh; after the body is lowered, if that type may hold a reference
+            // the conversion is a hole (code 3), else it just runs.
+            let ty = match self.items.from_result(&key) {
+                Some((params, ret)) => {
+                    let map: HashMap<String, Ty> =
+                        params.into_iter().map(|p| (p, self.var())).collect();
+                    ret.subst(&map, &HashMap::new())
+                }
+                None => self.var(),
+            };
+            let (res, ty) = self.result(Rvalue::Other(vec![op]), ty, span);
+            if let Operand::Value(p) = &res {
+                self.pending_from.push((span, p.local));
+            }
+            return Some((res, ty));
+        };
+        let sig = sig.clone();
+        let types: Vec<Ty> = sig.type_params.iter().map(|_| self.var()).collect();
+        let map: HashMap<String, Ty> = sig
+            .type_params
+            .iter()
+            .cloned()
+            .zip(types.iter().cloned())
+            .collect();
+        let none = HashMap::new();
+        let wanted = sig.params[0].subst(&map, &none);
+        let op = self.coerce(op, &aty, &wanted, arg.span);
+        let op = self.element(op, &aty, arg.span);
+        let ret = sig.ret.subst(&map, &none);
+        if let Some(e) = expect
+            && !matches!(self.shallow(&ret), Ty::Ref { .. })
+        {
+            self.unify(&ret, e);
+        }
+        Some(self.result(
+            Rvalue::Call {
+                sig,
+                types,
+                args: vec![op],
+            },
+            ret,
+            span,
+        ))
     }
 
     fn known_call(

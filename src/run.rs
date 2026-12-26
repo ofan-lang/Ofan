@@ -47,8 +47,11 @@ pub fn run(
     out: &mut (dyn Write + Send),
     err: &mut (dyn Write + Send),
 ) -> Ended {
-    if let crate::CheckOutcome::Rejected(errors) = crate::check(source) {
-        return Ended::Rejected(errors);
+    match crate::check(source) {
+        crate::CheckOutcome::Rejected(errors) => return Ended::Rejected(errors),
+        // A located gap: the program must not start.
+        crate::CheckOutcome::Incomplete(span, what) => return Ended::Unsupported(span, what),
+        _ => {}
     }
     let parsed = crate::parse(source).expect("the check parsed it");
     std::thread::scope(|s| {

@@ -96,7 +96,7 @@ fn conformance_suite() {
             continue;
         }
         match (check(code_of(&text)), &expected) {
-            (CheckOutcome::Unsupported(_), _) => unsupported += 1,
+            (CheckOutcome::Unsupported(_) | CheckOutcome::Incomplete(..), _) => unsupported += 1,
             (CheckOutcome::Accepted, Expected::Compiles | Expected::Panics) => passed += 1,
             (CheckOutcome::Rejected(d), Expected::Error { message, .. })
                 if d.iter().any(|d| &d.message == message) =>

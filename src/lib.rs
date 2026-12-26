@@ -48,6 +48,9 @@ pub enum CheckOutcome {
     Rejected(Vec<Diagnostic>),
     /// The checker cannot decide yet because a part of the language is not implemented.
     Unsupported(&'static str),
+    /// A located part of the program is not supported yet. The program is not rejected, but
+    /// it must not run (code 3).
+    Incomplete(Span, String),
 }
 
 /// A parsed file, with the text its spans refer to and the warnings found so far.
@@ -88,11 +91,13 @@ pub fn check(source: &str) -> CheckOutcome {
             }
             let mut errors = typeck::check_types(&parsed.file);
             errors.extend(sources::check_sources(&parsed.file));
+            let mut holes = Vec::new();
             if errors.is_empty() {
                 let items = types::Items::collect(&parsed.file);
                 let bodies = body::lower_file(&parsed.file, &items);
                 let borrows = borrows::Rules::new(&items, &bodies);
                 for body in &bodies {
+                    holes.extend(body.holes.iter().cloned());
                     let moves = moves::check_moves(body, &items, &parsed.text);
                     // A moved place would show up again as a borrow error.
                     if moves.diags.is_empty() {
@@ -110,12 +115,15 @@ pub fn check(source: &str) -> CheckOutcome {
                     program::Stop::Unsupported(..) => None,
                 }));
             }
-            if errors.is_empty() {
+            // An error always wins over a hole; a hole wins over the generic note.
+            if !errors.is_empty() {
+                CheckOutcome::Rejected(errors)
+            } else if let Some(hole) = holes.into_iter().next() {
+                CheckOutcome::Incomplete(hole.span, hole.message)
+            } else {
                 CheckOutcome::Unsupported(
                     "types, ownership and regions are only partly checked yet",
                 )
-            } else {
-                CheckOutcome::Rejected(errors)
             }
         }
     }
